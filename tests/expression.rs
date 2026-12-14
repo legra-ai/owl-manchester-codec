@@ -145,3 +145,23 @@ fn colon_terminated_frame_keywords_do_not_reserve_the_bare_name() {
         parse_class_expression("Import:Local", options(16), |_, _| Some(iri("urn:any"))).is_err()
     );
 }
+
+#[test]
+fn standard_prefixes_cannot_be_rebound_by_the_editor() {
+    let actual = parse_class_expression("owl:Thing", options(16), |name, role| {
+        assert_eq!(role, NameRole::Class);
+        let Name::Full(iri) = name else {
+            panic!("OWL prefix must expand before resolution")
+        };
+        Some(iri.into())
+    })
+    .unwrap();
+    assert_eq!(
+        actual,
+        ClassExpression::named(iri("http://www.w3.org/2002/07/owl#Thing"))
+    );
+    assert!(matches!(
+        parse_class_expression("owl:Thing", options(16), |_, _| Some(iri("urn:shadow"))),
+        Err(ParseError::ResolutionMismatch { offset: 0 })
+    ));
+}

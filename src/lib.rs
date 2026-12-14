@@ -19,7 +19,7 @@ pub struct Limits {
 /// A lexically valid name in the input.
 #[derive(Debug)]
 pub enum Name<'a> {
-    /// An explicitly written, absolute IRI.
+    /// An absolute IRI written explicitly or expanded from a fixed prefix.
     Full(Iri<&'a str>),
     /// An abbreviated or bare name. Bare names use the caller's default prefix.
     Short(&'a str),
@@ -84,7 +84,7 @@ impl fmt::Display for ParseError {
                 write!(f, "unresolved {role:?} name at byte {offset}")
             }
             Self::ResolutionMismatch { offset } => {
-                write!(f, "resolver changed an explicit IRI at byte {offset}")
+                write!(f, "resolver changed a fixed IRI at byte {offset}")
             }
             Self::Structure(error) => error.fmt(f),
         }
@@ -271,40 +271,63 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
     }
 
     fn resolve(&mut self, token: Token<'a>, role: NameRole) -> Result<Iri<String>, ParseError> {
-        let name = match token.kind {
-            Kind::Full(value) => {
-                self.check_iri_len(value, token.offset)?;
-                Name::Full(Iri::parse(value).map_err(|_| ParseError::Syntax {
-                    expected: "absolute RFC 3987 IRI",
-                    offset: token.offset,
-                })?)
+        let offset = token.offset;
+        match token.kind {
+            Kind::Full(value) => self.resolve_full(value, role, offset),
+            Kind::Word(word) if reserved(word) => Err(ParseError::Unsupported { offset }),
+            Kind::Word(word) if valid_short(word) => {
+                if let Some((prefix, local)) = word.split_once(':')
+                    && let Some(namespace) = standard_prefix(prefix)
+                {
+                    let length = namespace.len().saturating_add(local.len());
+                    if length > self.limits.iri_bytes.get() {
+                        return Err(ParseError::IriLimit {
+                            limit: self.limits.iri_bytes.get(),
+                            offset,
+                        });
+                    }
+                    let mut expanded = String::with_capacity(length);
+                    expanded.push_str(namespace);
+                    expanded.push_str(local);
+                    self.resolve_full(&expanded, role, offset)
+                } else {
+                    self.resolve_name(Name::Short(word), role, offset)
+                }
             }
-            Kind::Word(word) if reserved(word) => {
-                return Err(ParseError::Unsupported {
-                    offset: token.offset,
-                });
-            }
-            Kind::Word(word) if valid_short(word) => Name::Short(word),
-            _ => {
-                return Err(ParseError::Syntax {
-                    expected: "Manchester entity name",
-                    offset: token.offset,
-                });
-            }
-        };
-        let claimed = (self.resolve)(name, role).ok_or(ParseError::Unresolved {
-            role,
-            offset: token.offset,
+            _ => Err(ParseError::Syntax {
+                expected: "Manchester entity name",
+                offset,
+            }),
+        }
+    }
+
+    fn resolve_full(
+        &mut self,
+        value: &str,
+        role: NameRole,
+        offset: usize,
+    ) -> Result<Iri<String>, ParseError> {
+        self.check_iri_len(value, offset)?;
+        let iri = Iri::parse(value).map_err(|_| ParseError::Syntax {
+            expected: "absolute RFC 3987 IRI",
+            offset,
         })?;
-        self.check_iri_len(claimed.as_str(), token.offset)?;
-        if let Kind::Full(value) = token.kind
-            && claimed.as_str() != value
-        {
-            return Err(ParseError::ResolutionMismatch {
-                offset: token.offset,
-            });
+        let claimed = self.resolve_name(Name::Full(iri), role, offset)?;
+        if claimed.as_str() != value {
+            return Err(ParseError::ResolutionMismatch { offset });
         }
         Ok(claimed)
+    }
+
+    fn resolve_name(
+        &mut self,
+        name: Name<'_>,
+        role: NameRole,
+        offset: usize,
+    ) -> Result<Iri<String>, ParseError> {
+        let iri = (self.resolve)(name, role).ok_or(ParseError::Unresolved { role, offset })?;
+        self.check_iri_len(iri.as_str(), offset)?;
+        Ok(iri)
     }
 
     fn check_iri_len(&self, value: &str, offset: usize) -> Result<(), ParseError> {
@@ -502,4 +525,14 @@ fn frame_keyword(word: &str) -> bool {
             | "SameIndividual"
             | "DifferentIndividuals"
     )
+}
+
+fn standard_prefix(prefix: &str) -> Option<&'static str> {
+    match prefix {
+        "rdf" => Some("http://www.w3.org/1999/02/22-rdf-syntax-ns#"),
+        "rdfs" => Some("http://www.w3.org/2000/01/rdf-schema#"),
+        "owl" => Some("http://www.w3.org/2002/07/owl#"),
+        "xsd" => Some("http://www.w3.org/2001/XMLSchema#"),
+        _ => None,
+    }
 }

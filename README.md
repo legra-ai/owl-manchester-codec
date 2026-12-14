@@ -8,7 +8,8 @@ on named or inverse properties. Restriction fillers bind more tightly than
 
 The caller supplies its name resolution context and confirms each class or
 object property role. Bare names use the caller's default prefix. A resolver
-can confirm an explicit full IRI but cannot change it. The parser enforces
+confirms full IRIs and expansions of the four fixed OWL 2 prefixes without
+changing their identity. The parser enforces
 source byte, resolved IRI byte, and nesting limits, and reports errors at
 byte offsets.
 
