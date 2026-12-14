@@ -1,0 +1,538 @@
+//! Bounded parsing of OWL 2 Manchester class expressions for editors.
+
+use std::{fmt, num::NonZeroUsize};
+
+use iri_rfc3987::Iri;
+use owl_structural_model::{ClassExpression, ObjectPropertyExpression, StructuralModelError};
+use rdf_winnow::pn::{is_pn_chars, is_pn_chars_base, is_pn_chars_u};
+
+/// Input, resolution, and recursion bounds for one editor expression.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    pub input_bytes: NonZeroUsize,
+    pub iri_bytes: NonZeroUsize,
+    /// Maximum nested groups, complement operators, and restriction fillers.
+    /// The implementation accepts limits between 0 and 32.
+    pub depth: usize,
+}
+
+/// A lexically valid name in the input.
+#[derive(Debug)]
+pub enum Name<'a> {
+    /// An absolute IRI written explicitly or expanded from a fixed prefix.
+    Full(Iri<&'a str>),
+    /// An abbreviated or bare name. Bare names use the caller's default prefix.
+    Short(&'a str),
+}
+
+/// The OWL entity kind required at the use site.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NameRole {
+    Class,
+    ObjectProperty,
+}
+
+/// Parse failures carry source byte offsets where applicable.
+#[derive(Debug)]
+pub enum ParseError {
+    InputLimit {
+        limit: usize,
+    },
+    IriLimit {
+        limit: usize,
+        offset: usize,
+    },
+    InvalidDepth,
+    DepthLimit {
+        limit: usize,
+        offset: usize,
+    },
+    Syntax {
+        expected: &'static str,
+        offset: usize,
+    },
+    Unsupported {
+        offset: usize,
+    },
+    Unresolved {
+        role: NameRole,
+        offset: usize,
+    },
+    ResolutionMismatch {
+        offset: usize,
+    },
+    Structure(StructuralModelError),
+}
+
+impl fmt::Display for ParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InputLimit { limit } => write!(f, "expression exceeds {limit} bytes"),
+            Self::IriLimit { limit, offset } => {
+                write!(f, "IRI at byte {offset} exceeds {limit} bytes")
+            }
+            Self::InvalidDepth => f.write_str("nesting limit must be at most 32"),
+            Self::DepthLimit { limit, offset } => write!(
+                f,
+                "expression exceeds nesting limit {limit} at byte {offset}"
+            ),
+            Self::Syntax { expected, offset } => write!(f, "expected {expected} at byte {offset}"),
+            Self::Unsupported { offset } => {
+                write!(f, "unsupported Manchester construct at byte {offset}")
+            }
+            Self::Unresolved { role, offset } => {
+                write!(f, "unresolved {role:?} name at byte {offset}")
+            }
+            Self::ResolutionMismatch { offset } => {
+                write!(f, "resolver changed a fixed IRI at byte {offset}")
+            }
+            Self::Structure(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for ParseError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Structure(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+/// Parse one complete Manchester class expression against the caller's name
+/// context. The resolver must confirm the requested role, including for
+/// full IRIs. Returning `None` refuses unresolved or wrongly typed names.
+///
+/// This editor entry point operates on a caller-owned UTF-8 field.
+pub fn parse_class_expression(
+    input: &str,
+    limits: Limits,
+    resolve: impl FnMut(Name<'_>, NameRole) -> Option<Iri<String>>,
+) -> Result<ClassExpression, ParseError> {
+    if input.len() > limits.input_bytes.get() {
+        return Err(ParseError::InputLimit {
+            limit: limits.input_bytes.get(),
+        });
+    }
+    if limits.depth > 32 {
+        return Err(ParseError::InvalidDepth);
+    }
+    let mut parser = Parser {
+        input,
+        cursor: 0,
+        limits,
+        resolve,
+    };
+    let expression = parser.disjunction(0)?;
+    let trailing = parser.peek()?;
+    if trailing.kind != Kind::End {
+        return Err(ParseError::Syntax {
+            expected: "end of expression",
+            offset: trailing.offset,
+        });
+    }
+    Ok(expression)
+}
+
+struct Parser<'a, F> {
+    input: &'a str,
+    cursor: usize,
+    limits: Limits,
+    resolve: F,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind<'a> {
+    Open,
+    Close,
+    Full(&'a str),
+    Word(&'a str),
+    End,
+}
+
+#[derive(Clone, Copy)]
+struct Token<'a> {
+    kind: Kind<'a>,
+    offset: usize,
+    end: usize,
+}
+
+impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
+    fn disjunction(&mut self, depth: usize) -> Result<ClassExpression, ParseError> {
+        let first = self.conjunction(depth)?;
+        if !self.word("or")? {
+            return Ok(first);
+        }
+        let mut operands = vec![first];
+        loop {
+            operands.push(self.conjunction(depth)?);
+            if !self.word("or")? {
+                return ClassExpression::object_union_of(operands).map_err(ParseError::Structure);
+            }
+        }
+    }
+
+    fn conjunction(&mut self, depth: usize) -> Result<ClassExpression, ParseError> {
+        let first = self.primary(depth)?;
+        if !self.word("and")? {
+            return Ok(first);
+        }
+        let mut operands = vec![first];
+        loop {
+            operands.push(self.primary(depth)?);
+            if !self.word("and")? {
+                return ClassExpression::object_intersection_of(operands)
+                    .map_err(ParseError::Structure);
+            }
+        }
+    }
+
+    fn primary(&mut self, depth: usize) -> Result<ClassExpression, ParseError> {
+        let start = self.peek()?.offset;
+        let negated = self.word("not")?;
+        let depth = if negated {
+            self.descend(depth, start)?
+        } else {
+            depth
+        };
+        let first = self.take()?;
+        let expression = match first.kind {
+            Kind::Open => {
+                let expression = self.disjunction(self.descend(depth, first.offset)?)?;
+                let close = self.take()?;
+                if close.kind != Kind::Close {
+                    return Err(ParseError::Syntax {
+                        expected: "closing parenthesis",
+                        offset: close.offset,
+                    });
+                }
+                expression
+            }
+            Kind::Word("inverse") => {
+                let property = self.take()?;
+                self.restriction(property, depth, true)?
+            }
+            Kind::Full(_) | Kind::Word(_) => self.restriction(first, depth, false)?,
+            _ => {
+                return Err(ParseError::Syntax {
+                    expected: "class or restriction",
+                    offset: first.offset,
+                });
+            }
+        };
+        Ok(if negated {
+            ClassExpression::object_complement_of(expression)
+        } else {
+            expression
+        })
+    }
+
+    fn restriction(
+        &mut self,
+        property: Token<'a>,
+        depth: usize,
+        inverse: bool,
+    ) -> Result<ClassExpression, ParseError> {
+        let quantifier = self.peek()?;
+        let some = match quantifier.kind {
+            Kind::Word("some") => true,
+            Kind::Word("only") => false,
+            Kind::Word("min" | "max" | "exactly" | "value" | "Self" | "that") => {
+                return Err(ParseError::Unsupported {
+                    offset: quantifier.offset,
+                });
+            }
+            _ if !inverse => {
+                return Ok(ClassExpression::named(
+                    self.resolve(property, NameRole::Class)?,
+                ));
+            }
+            _ => {
+                return Err(ParseError::Syntax {
+                    expected: "object restriction quantifier",
+                    offset: quantifier.offset,
+                });
+            }
+        };
+        self.cursor = quantifier.end;
+        let iri = self.resolve(property, NameRole::ObjectProperty)?;
+        let property = if inverse {
+            ObjectPropertyExpression::inverse_of(iri)
+        } else {
+            ObjectPropertyExpression::named(iri)
+        };
+        let filler = self.primary(self.descend(depth, quantifier.offset)?)?;
+        Ok(if some {
+            ClassExpression::object_some_values_from(property, filler)
+        } else {
+            ClassExpression::object_all_values_from(property, filler)
+        })
+    }
+
+    fn resolve(&mut self, token: Token<'a>, role: NameRole) -> Result<Iri<String>, ParseError> {
+        let offset = token.offset;
+        match token.kind {
+            Kind::Full(value) => self.resolve_full(value, role, offset),
+            Kind::Word(word) if reserved(word) => Err(ParseError::Unsupported { offset }),
+            Kind::Word(word) if valid_short(word) => {
+                if let Some((prefix, local)) = word.split_once(':')
+                    && let Some(namespace) = standard_prefix(prefix)
+                {
+                    let length = namespace.len().saturating_add(local.len());
+                    if length > self.limits.iri_bytes.get() {
+                        return Err(ParseError::IriLimit {
+                            limit: self.limits.iri_bytes.get(),
+                            offset,
+                        });
+                    }
+                    let mut expanded = String::with_capacity(length);
+                    expanded.push_str(namespace);
+                    expanded.push_str(local);
+                    self.resolve_full(&expanded, role, offset)
+                } else {
+                    self.resolve_name(Name::Short(word), role, offset)
+                }
+            }
+            _ => Err(ParseError::Syntax {
+                expected: "Manchester entity name",
+                offset,
+            }),
+        }
+    }
+
+    fn resolve_full(
+        &mut self,
+        value: &str,
+        role: NameRole,
+        offset: usize,
+    ) -> Result<Iri<String>, ParseError> {
+        self.check_iri_len(value, offset)?;
+        let iri = Iri::parse(value).map_err(|_| ParseError::Syntax {
+            expected: "absolute RFC 3987 IRI",
+            offset,
+        })?;
+        let claimed = self.resolve_name(Name::Full(iri), role, offset)?;
+        if claimed.as_str() != value {
+            return Err(ParseError::ResolutionMismatch { offset });
+        }
+        Ok(claimed)
+    }
+
+    fn resolve_name(
+        &mut self,
+        name: Name<'_>,
+        role: NameRole,
+        offset: usize,
+    ) -> Result<Iri<String>, ParseError> {
+        let iri = (self.resolve)(name, role).ok_or(ParseError::Unresolved { role, offset })?;
+        self.check_iri_len(iri.as_str(), offset)?;
+        Ok(iri)
+    }
+
+    fn check_iri_len(&self, value: &str, offset: usize) -> Result<(), ParseError> {
+        if value.len() > self.limits.iri_bytes.get() {
+            return Err(ParseError::IriLimit {
+                limit: self.limits.iri_bytes.get(),
+                offset,
+            });
+        }
+        Ok(())
+    }
+
+    fn descend(&self, depth: usize, offset: usize) -> Result<usize, ParseError> {
+        if depth == self.limits.depth {
+            return Err(ParseError::DepthLimit {
+                limit: self.limits.depth,
+                offset,
+            });
+        }
+        Ok(depth + 1)
+    }
+
+    fn word(&mut self, keyword: &str) -> Result<bool, ParseError> {
+        let token = self.peek()?;
+        if token.kind == Kind::Word(keyword) {
+            self.cursor = token.end;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    fn take(&mut self) -> Result<Token<'a>, ParseError> {
+        let token = self.peek()?;
+        self.cursor = token.end;
+        Ok(token)
+    }
+
+    fn peek(&self) -> Result<Token<'a>, ParseError> {
+        let input = self.input;
+        let mut offset = self.cursor;
+        loop {
+            offset += input.as_bytes()[offset..]
+                .iter()
+                .take_while(|&&b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+                .count();
+            if input.as_bytes().get(offset) != Some(&b'#') {
+                break;
+            }
+            offset += input.as_bytes()[offset..]
+                .iter()
+                .take_while(|&&b| !matches!(b, b'\r' | b'\n'))
+                .count();
+        }
+        let (kind, end) = match input.as_bytes().get(offset) {
+            None => (Kind::End, offset),
+            Some(b'(') => (Kind::Open, offset + 1),
+            Some(b')') => (Kind::Close, offset + 1),
+            Some(b'<') => {
+                let tail = &input[offset + 1..];
+                let close = tail.find('>').ok_or(ParseError::Syntax {
+                    expected: "closing IRI bracket",
+                    offset,
+                })?;
+                (Kind::Full(&tail[..close]), offset + close + 2)
+            }
+            Some(b'{' | b'}' | b'[' | b']' | b',' | b'>' | b'"') => {
+                return Err(ParseError::Unsupported { offset });
+            }
+            Some(_) => {
+                let len = input.as_bytes()[offset..]
+                    .iter()
+                    .take_while(|&&b| {
+                        !matches!(
+                            b,
+                            b' ' | b'\t'
+                                | b'\r'
+                                | b'\n'
+                                | b'#'
+                                | b'('
+                                | b')'
+                                | b'<'
+                                | b'>'
+                                | b'{'
+                                | b'}'
+                                | b'['
+                                | b']'
+                                | b','
+                                | b'"'
+                        )
+                    })
+                    .count();
+                (Kind::Word(&input[offset..offset + len]), offset + len)
+            }
+        };
+        Ok(Token { kind, offset, end })
+    }
+}
+
+fn valid_short(word: &str) -> bool {
+    let local = if let Some((prefix, local)) = word.split_once(':') {
+        if !prefix.is_empty()
+            && (reserved(prefix) || frame_keyword(prefix) || !valid_name(prefix, is_pn_chars_base))
+        {
+            return false;
+        }
+        local
+    } else {
+        word
+    };
+    valid_name(local, |ch| is_pn_chars_u(ch) || ch.is_ascii_digit())
+}
+
+fn valid_name(name: &str, valid_start: impl FnOnce(char) -> bool) -> bool {
+    let mut chars = name.chars();
+    chars.next().is_some_and(valid_start)
+        && !name.ends_with('.')
+        && chars.all(|ch| is_pn_chars(ch) || ch == '.')
+}
+
+fn reserved(word: &str) -> bool {
+    word.strip_suffix(':').is_some_and(frame_keyword)
+        || matches!(
+            word,
+            "not"
+                | "and"
+                | "or"
+                | "that"
+                | "some"
+                | "only"
+                | "value"
+                | "min"
+                | "max"
+                | "exactly"
+                | "Self"
+                | "inverse"
+                | "o"
+                | "integer"
+                | "decimal"
+                | "float"
+                | "string"
+                | "length"
+                | "minLength"
+                | "maxLength"
+                | "pattern"
+                | "langRange"
+                | "Class"
+                | "Datatype"
+                | "ObjectProperty"
+                | "DataProperty"
+                | "AnnotationProperty"
+                | "NamedIndividual"
+                | "Functional"
+                | "InverseFunctional"
+                | "Reflexive"
+                | "Irreflexive"
+                | "Symmetric"
+                | "Asymmetric"
+                | "Transitive"
+        )
+}
+
+fn frame_keyword(word: &str) -> bool {
+    matches!(
+        word,
+        "Prefix"
+            | "Ontology"
+            | "Import"
+            | "Annotations"
+            | "Class"
+            | "Datatype"
+            | "ObjectProperty"
+            | "DataProperty"
+            | "AnnotationProperty"
+            | "Individual"
+            | "SubClassOf"
+            | "EquivalentTo"
+            | "DisjointWith"
+            | "DisjointUnionOf"
+            | "HasKey"
+            | "Domain"
+            | "Range"
+            | "Characteristics"
+            | "SubPropertyOf"
+            | "InverseOf"
+            | "SubPropertyChain"
+            | "Types"
+            | "Facts"
+            | "SameAs"
+            | "DifferentFrom"
+            | "EquivalentClasses"
+            | "DisjointClasses"
+            | "EquivalentProperties"
+            | "DisjointProperties"
+            | "SameIndividual"
+            | "DifferentIndividuals"
+    )
+}
+
+fn standard_prefix(prefix: &str) -> Option<&'static str> {
+    match prefix {
+        "rdf" => Some("http://www.w3.org/1999/02/22-rdf-syntax-ns#"),
+        "rdfs" => Some("http://www.w3.org/2000/01/rdf-schema#"),
+        "owl" => Some("http://www.w3.org/2002/07/owl#"),
+        "xsd" => Some("http://www.w3.org/2001/XMLSchema#"),
+        _ => None,
+    }
+}

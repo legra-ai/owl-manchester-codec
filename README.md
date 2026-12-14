@@ -1,7 +1,22 @@
 # owl-manchester-codec
 
-Planned Rust reader and writer for OWL Manchester Syntax. Class expressions
-for editor fields and complete ontology documents will have separate APIs.
+`parse_class_expression` parses one bounded UTF-8 editor field into an
+`owl-structural-model` class expression. This slice supports named classes,
+grouping, Boolean `not`, `and` and `or`, and object `some` and `only` restrictions
+on named or inverse properties. Restriction fillers bind more tightly than
+`and`, which binds more tightly than `or`.
+
+The caller supplies its name resolution context and confirms each class or
+object property role. Bare names use the caller's default prefix. A resolver
+confirms full IRIs and expansions of the four fixed OWL 2 prefixes without
+changing their identity. The parser enforces
+source byte, resolved IRI byte, and nesting limits, and reports errors at
+byte offsets.
+
+The supported syntax follows the [2012 Manchester description grammar](https://www.w3.org/TR/2012/NOTE-owl2-manchester-syntax-20121211/#Descriptions)
+and its [SPARQL 1.0 names](https://www.w3.org/TR/2008/REC-rdf-sparql-query-20080115/#rPNAME_LN).
+Data restrictions, cardinalities, other unsupported expression productions,
+rendering, and full ontology documents remain separate implementation slices.
 
 ## Standards and conformance targets
 
