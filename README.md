@@ -5,6 +5,8 @@ for editor fields and complete ontology documents will have separate APIs.
 
 ## Standards and conformance targets
 
+Support [OWL 2 Manchester Syntax, Second Edition](https://www.w3.org/TR/owl2-manchester-syntax/) with separate APIs for class expressions and complete ontology documents.
+
 The shared RDF stack targets full [RDF 1.1](https://www.w3.org/TR/rdf11-concepts/) and
 [RDF 1.2](https://www.w3.org/TR/rdf12-concepts/) support. Each RDF codec will
 track applicable syntax, processing and round-trip evidence separately by
