@@ -4,7 +4,8 @@ use std::{fmt, num::NonZeroUsize};
 
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    Cardinality, ClassExpression, Individual, ObjectPropertyExpression, StructuralModelError,
+    BlankNodeId, Cardinality, ClassExpression, Individual, ObjectPropertyExpression,
+    StructuralModelError,
 };
 use rdf_winnow::pn::{is_pn_chars, is_pn_chars_base, is_pn_chars_u};
 
@@ -113,6 +114,30 @@ pub fn parse_class_expression(
     limits: Limits,
     resolve: impl FnMut(Name<'_>, NameRole) -> Option<Iri<String>>,
 ) -> Result<ClassExpression, ParseError> {
+    parse_expression(input, limits, None, resolve)
+}
+
+/// Parse an editor field using a document scope for anonymous individuals.
+///
+/// Use the same scope for all fields from one document and distinct scopes
+/// across independent documents. Anonymous labels bypass the named entity
+/// resolver. The supplied scope is subject to the IRI byte limit whenever
+/// an anonymous operand is used.
+pub fn parse_class_expression_with_scope(
+    input: &str,
+    limits: Limits,
+    blank_scope: &Iri<String>,
+    resolve: impl FnMut(Name<'_>, NameRole) -> Option<Iri<String>>,
+) -> Result<ClassExpression, ParseError> {
+    parse_expression(input, limits, Some(blank_scope), resolve)
+}
+
+fn parse_expression(
+    input: &str,
+    limits: Limits,
+    blank_scope: Option<&Iri<String>>,
+    resolve: impl FnMut(Name<'_>, NameRole) -> Option<Iri<String>>,
+) -> Result<ClassExpression, ParseError> {
     if input.len() > limits.input_bytes.get() {
         return Err(ParseError::InputLimit {
             limit: limits.input_bytes.get(),
@@ -125,6 +150,7 @@ pub fn parse_class_expression(
         input,
         cursor: 0,
         limits,
+        blank_scope,
         resolve,
     };
     let expression = parser.disjunction(0)?;
@@ -142,6 +168,7 @@ struct Parser<'a, F> {
     input: &'a str,
     cursor: usize,
     limits: Limits,
+    blank_scope: Option<&'a Iri<String>>,
     resolve: F,
 }
 
@@ -352,9 +379,23 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
     fn individual(&mut self) -> Result<Individual, ParseError> {
         let token = self.take()?;
         match token.kind {
-            Kind::Word(name) if name.starts_with("_:") => Err(ParseError::Unsupported {
-                offset: token.offset,
-            }),
+            Kind::Word(name) if name.starts_with("_:") => {
+                let scope = self.blank_scope.ok_or(ParseError::Unsupported {
+                    offset: token.offset,
+                })?;
+                let invalid_label = ParseError::Syntax {
+                    expected: "anonymous individual label",
+                    offset: token.offset,
+                };
+                let label = &name[2..];
+                if !valid_local_name(label) {
+                    return Err(invalid_label);
+                }
+                self.check_iri_len(scope.as_str(), token.offset)?;
+                BlankNodeId::try_new(scope.clone(), label.to_owned())
+                    .map(Individual::anonymous)
+                    .map_err(|_| invalid_label)
+            }
             Kind::Full(_) | Kind::Word(_) => self
                 .resolve(token, NameRole::NamedIndividual)
                 .map(Individual::named),
@@ -550,7 +591,11 @@ fn valid_short(word: &str) -> bool {
     } else {
         word
     };
-    valid_name(local, |ch| is_pn_chars_u(ch) || ch.is_ascii_digit())
+    valid_local_name(local)
+}
+
+fn valid_local_name(name: &str) -> bool {
+    valid_name(name, |ch| is_pn_chars_u(ch) || ch.is_ascii_digit())
 }
 
 fn valid_name(name: &str, valid_start: impl FnOnce(char) -> bool) -> bool {

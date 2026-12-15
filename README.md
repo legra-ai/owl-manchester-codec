@@ -4,7 +4,10 @@
 `owl-structural-model` class expression. This slice supports named classes,
 grouping, Boolean `not`, `and` and `or`, and object `some`, `only`, `min`,
 `max`, `exactly`, `Self` and `value` restrictions on named or inverse
-properties, along with named-individual enumerations in braces.
+properties, along with individual enumerations in braces.
+`parse_class_expression_with_scope` also accepts anonymous individual
+labels in these operands. Reuse the supplied scope across fields from one
+document and use a distinct scope for each independent document.
 Cardinalities accept nonnegative decimal integers without leading zeros, with
 no machine-integer cutoff. An omitted cardinality filler means `owl:Thing`.
 Restriction fillers bind more tightly than `and`, which binds more tightly
@@ -20,8 +23,7 @@ byte offsets.
 
 The supported syntax follows the [2012 Manchester description grammar](https://www.w3.org/TR/2012/NOTE-owl2-manchester-syntax-20121211/#Descriptions)
 and its [SPARQL 1.0 names](https://www.w3.org/TR/2008/REC-rdf-sparql-query-20080115/#rPNAME_LN).
-Data restrictions, anonymous individual operands, rendering, and full
-ontology documents remain ahead.
+Data restrictions, rendering, and full ontology documents remain ahead.
 
 ## Standards and conformance targets
 

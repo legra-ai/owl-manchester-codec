@@ -1,8 +1,12 @@
 use std::num::NonZeroUsize;
 
 use iri_rfc3987::Iri;
-use owl_manchester_codec::{Limits, Name, NameRole, ParseError, parse_class_expression};
-use owl_structural_model::{Cardinality, ClassExpression, Individual, ObjectPropertyExpression};
+use owl_manchester_codec::{
+    Limits, Name, NameRole, ParseError, parse_class_expression, parse_class_expression_with_scope,
+};
+use owl_structural_model::{
+    BlankNodeId, Cardinality, ClassExpression, Individual, ObjectPropertyExpression,
+};
 
 fn iri(value: &str) -> Iri<String> {
     Iri::parse_owned(value.to_owned()).unwrap()
@@ -474,4 +478,78 @@ fn individual_use_does_not_accept_a_class_only_name() {
         actual,
         ClassExpression::object_one_of(vec![Individual::named(iri("urn:Alice"))]).unwrap()
     );
+}
+
+#[test]
+fn shares_anonymous_individuals_across_fields_in_the_same_scope() {
+    let first_scope = iri("urn:document:one");
+    let second_scope = iri("urn:document:two");
+    let label = "7ä.name";
+    let field = "hasChild value _:7ä.name";
+    let expression =
+        parse_class_expression_with_scope(field, options(16), &first_scope, resolve).unwrap();
+    let enumeration = parse_class_expression_with_scope(
+        "{<urn:Alice>, _:7ä.name}",
+        options(16),
+        &first_scope,
+        resolve,
+    )
+    .unwrap();
+    let individual =
+        Individual::anonymous(BlankNodeId::try_new(first_scope.clone(), label.to_owned()).unwrap());
+    assert_eq!(
+        expression,
+        ClassExpression::object_has_value(
+            ObjectPropertyExpression::named(iri("urn:test:hasChild")),
+            individual.clone()
+        )
+    );
+    assert_eq!(
+        enumeration,
+        ClassExpression::object_one_of(vec![Individual::named(iri("urn:Alice")), individual])
+            .unwrap()
+    );
+    let other_expression =
+        parse_class_expression_with_scope(field, options(16), &second_scope, resolve).unwrap();
+    assert_ne!(expression, other_expression);
+}
+
+#[test]
+fn validates_blank_node_labels_without_calling_the_named_resolver() {
+    // Manchester Syntax §2.1 references the SPARQL 1.0 BLANK_NODE_LABEL production.
+    let scope = iri("urn:document");
+    for input in ["{_:}", "{_:-start}", "{_:last.}", "{_:a:b}", "{_:a%20b}"] {
+        assert!(
+            matches!(
+                parse_class_expression_with_scope(input, options(16), &scope, |_, _| panic!(
+                    "anonymous individual reached name resolution"
+                )),
+                Err(ParseError::Syntax {
+                    expected: "anonymous individual label",
+                    offset: 1
+                })
+            ),
+            "{input}"
+        );
+    }
+    assert!(
+        parse_class_expression_with_scope("{_:ok}", options(16), &scope, |_, _| panic!(
+            "anonymous individual reached name resolution"
+        ))
+        .is_ok()
+    );
+}
+
+#[test]
+fn checks_the_scope_byte_limit_before_constructing_a_blank_node() {
+    let scope = iri("urn:document");
+    let mut limits = options(16);
+    limits.iri_bytes = NonZeroUsize::new(8).unwrap();
+    assert!(matches!(
+        parse_class_expression_with_scope("{_:label}", limits, &scope, resolve),
+        Err(ParseError::IriLimit {
+            limit: 8,
+            offset: 1
+        })
+    ));
 }
