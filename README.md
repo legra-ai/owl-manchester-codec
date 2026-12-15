@@ -7,7 +7,8 @@ grouping, Boolean `not`, `and` and `or`, and object `some`, `only`, `min`,
 Cardinalities accept nonnegative decimal integers without leading zeros, with
 no machine-integer cutoff. An omitted cardinality filler means `owl:Thing`.
 Restriction fillers bind more tightly than `and`, which binds more tightly
-than `or`.
+than `or`. A named class followed by `that` forms an intersection with
+one or more object restrictions, each optionally negated.
 
 The caller supplies its name resolution context and confirms each class or
 object property role. Bare names use the caller's default prefix. A resolver
@@ -19,7 +20,7 @@ byte offsets.
 The supported syntax follows the [2012 Manchester description grammar](https://www.w3.org/TR/2012/NOTE-owl2-manchester-syntax-20121211/#Descriptions)
 and its [SPARQL 1.0 names](https://www.w3.org/TR/2008/REC-rdf-sparql-query-20080115/#rPNAME_LN).
 Data restrictions, object value restrictions, individual enumerations,
-`that` conjunctions, rendering, and full ontology documents remain ahead.
+rendering, and full ontology documents remain ahead.
 
 ## Standards and conformance targets
 

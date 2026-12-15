@@ -160,6 +160,12 @@ struct Token<'a> {
     end: usize,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PrimaryForm {
+    Any,
+    Restriction,
+}
+
 enum Restriction {
     Quantified(fn(ObjectPropertyExpression, ClassExpression) -> ClassExpression),
     Cardinality(
@@ -184,13 +190,23 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
     }
 
     fn conjunction(&mut self, depth: usize) -> Result<ClassExpression, ParseError> {
-        let first = self.primary(depth)?;
-        if !self.word("and")? {
-            return Ok(first);
-        }
+        let start = self.cursor;
+        let head = self.take()?;
+        let that = matches!(head.kind, Kind::Full(_) | Kind::Word(_)) && self.word("that")?;
+        let (first, form) = if that {
+            let class = self.resolve(head, NameRole::Class)?;
+            (ClassExpression::named(class), PrimaryForm::Restriction)
+        } else {
+            self.cursor = start;
+            let primary = self.primary(depth, PrimaryForm::Any)?;
+            if !self.word("and")? {
+                return Ok(primary);
+            }
+            (primary, PrimaryForm::Any)
+        };
         let mut operands = vec![first];
         loop {
-            operands.push(self.primary(depth)?);
+            operands.push(self.primary(depth, form)?);
             if !self.word("and")? {
                 return ClassExpression::object_intersection_of(operands)
                     .map_err(ParseError::Structure);
@@ -198,7 +214,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
         }
     }
 
-    fn primary(&mut self, depth: usize) -> Result<ClassExpression, ParseError> {
+    fn primary(&mut self, depth: usize, form: PrimaryForm) -> Result<ClassExpression, ParseError> {
         let start = self.peek()?.offset;
         let negated = self.word("not")?;
         let depth = if negated {
@@ -208,7 +224,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
         };
         let first = self.take()?;
         let expression = match first.kind {
-            Kind::Open => {
+            Kind::Open if form == PrimaryForm::Any => {
                 let expression = self.disjunction(self.descend(depth, first.offset)?)?;
                 let close = self.take()?;
                 if close.kind != Kind::Close {
@@ -221,12 +237,15 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
             }
             Kind::Word("inverse") => {
                 let property = self.take()?;
-                self.restriction(property, depth, true)?
+                self.restriction(property, depth, true, PrimaryForm::Restriction)?
             }
-            Kind::Full(_) | Kind::Word(_) => self.restriction(first, depth, false)?,
+            Kind::Full(_) | Kind::Word(_) => self.restriction(first, depth, false, form)?,
             _ => {
                 return Err(ParseError::Syntax {
-                    expected: "class or restriction",
+                    expected: match form {
+                        PrimaryForm::Any => "class or restriction",
+                        PrimaryForm::Restriction => "object restriction",
+                    },
                     offset: first.offset,
                 });
             }
@@ -243,6 +262,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
         property: Token<'a>,
         depth: usize,
         inverse: bool,
+        form: PrimaryForm,
     ) -> Result<ClassExpression, ParseError> {
         let operator = self.peek()?;
         let restriction = match operator.kind {
@@ -259,7 +279,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
                     offset: operator.offset,
                 });
             }
-            _ if !inverse => {
+            _ if form == PrimaryForm::Any => {
                 return Ok(ClassExpression::named(
                     self.resolve(property, NameRole::Class)?,
                 ));
@@ -280,7 +300,8 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
         };
         match restriction {
             Restriction::Quantified(construct) => {
-                let filler = self.primary(self.descend(depth, operator.offset)?)?;
+                let filler =
+                    self.primary(self.descend(depth, operator.offset)?, PrimaryForm::Any)?;
                 Ok(construct(property, filler))
             }
             Restriction::Cardinality(construct) => {
@@ -288,7 +309,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
                 let next = self.peek()?;
                 let filler = match next.kind {
                     Kind::End | Kind::Close | Kind::Word("and" | "or") => None,
-                    _ => Some(self.primary(self.descend(depth, next.offset)?)?),
+                    _ => Some(self.primary(self.descend(depth, next.offset)?, PrimaryForm::Any)?),
                 };
                 Ok(construct(cardinality, property, filler))
             }
