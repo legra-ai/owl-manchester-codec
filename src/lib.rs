@@ -4,7 +4,7 @@ use std::{fmt, num::NonZeroUsize};
 
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    Cardinality, ClassExpression, ObjectPropertyExpression, StructuralModelError,
+    Cardinality, ClassExpression, Individual, ObjectPropertyExpression, StructuralModelError,
 };
 use rdf_winnow::pn::{is_pn_chars, is_pn_chars_base, is_pn_chars_u};
 
@@ -32,6 +32,7 @@ pub enum Name<'a> {
 pub enum NameRole {
     Class,
     ObjectProperty,
+    NamedIndividual,
 }
 
 /// Parse failures carry source byte offsets where applicable.
@@ -148,6 +149,9 @@ struct Parser<'a, F> {
 enum Kind<'a> {
     Open,
     Close,
+    OpenEnumeration,
+    CloseEnumeration,
+    Comma,
     Full(&'a str),
     Word(&'a str),
     End,
@@ -172,6 +176,7 @@ enum Restriction {
         fn(Cardinality, ObjectPropertyExpression, Option<ClassExpression>) -> ClassExpression,
     ),
     HasSelf,
+    HasValue,
 }
 
 impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
@@ -235,6 +240,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
                 }
                 expression
             }
+            Kind::OpenEnumeration if form == PrimaryForm::Any => self.enumeration()?,
             Kind::Word("inverse") => {
                 let property = self.take()?;
                 self.restriction(property, depth, true, PrimaryForm::Restriction)?
@@ -274,7 +280,8 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
                 Restriction::Cardinality(ClassExpression::object_exact_cardinality)
             }
             Kind::Word("Self") => Restriction::HasSelf,
-            Kind::Word("value" | "that") => {
+            Kind::Word("value") => Restriction::HasValue,
+            Kind::Word("that") => {
                 return Err(ParseError::Unsupported {
                     offset: operator.offset,
                 });
@@ -314,6 +321,47 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
                 Ok(construct(cardinality, property, filler))
             }
             Restriction::HasSelf => Ok(ClassExpression::object_has_self(property)),
+            Restriction::HasValue => Ok(ClassExpression::object_has_value(
+                property,
+                self.individual()?,
+            )),
+        }
+    }
+
+    fn enumeration(&mut self) -> Result<ClassExpression, ParseError> {
+        let mut individuals = Vec::new();
+        loop {
+            individuals.push(self.individual()?);
+            let next = self.take()?;
+            match next.kind {
+                Kind::Comma => {}
+                Kind::CloseEnumeration => {
+                    return ClassExpression::object_one_of(individuals)
+                        .map_err(ParseError::Structure);
+                }
+                _ => {
+                    return Err(ParseError::Syntax {
+                        expected: "comma or closing brace",
+                        offset: next.offset,
+                    });
+                }
+            }
+        }
+    }
+
+    fn individual(&mut self) -> Result<Individual, ParseError> {
+        let token = self.take()?;
+        match token.kind {
+            Kind::Word(name) if name.starts_with("_:") => Err(ParseError::Unsupported {
+                offset: token.offset,
+            }),
+            Kind::Full(_) | Kind::Word(_) => self
+                .resolve(token, NameRole::NamedIndividual)
+                .map(Individual::named),
+            _ => Err(ParseError::Syntax {
+                expected: "named individual",
+                offset: token.offset,
+            }),
         }
     }
 
@@ -447,6 +495,9 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
             None => (Kind::End, offset),
             Some(b'(') => (Kind::Open, offset + 1),
             Some(b')') => (Kind::Close, offset + 1),
+            Some(b'{') => (Kind::OpenEnumeration, offset + 1),
+            Some(b'}') => (Kind::CloseEnumeration, offset + 1),
+            Some(b',') => (Kind::Comma, offset + 1),
             Some(b'<') => {
                 let tail = &input[offset + 1..];
                 let close = tail.find('>').ok_or(ParseError::Syntax {
@@ -455,7 +506,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
                 })?;
                 (Kind::Full(&tail[..close]), offset + close + 2)
             }
-            Some(b'{' | b'}' | b'[' | b']' | b',' | b'>' | b'"') => {
+            Some(b'[' | b']' | b'>' | b'"') => {
                 return Err(ParseError::Unsupported { offset });
             }
             Some(_) => {
