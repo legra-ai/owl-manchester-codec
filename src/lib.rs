@@ -3,7 +3,9 @@
 use std::{fmt, num::NonZeroUsize};
 
 use iri_rfc3987::Iri;
-use owl_structural_model::{ClassExpression, ObjectPropertyExpression, StructuralModelError};
+use owl_structural_model::{
+    Cardinality, ClassExpression, ObjectPropertyExpression, StructuralModelError,
+};
 use rdf_winnow::pn::{is_pn_chars, is_pn_chars_base, is_pn_chars_u};
 
 /// Input, resolution, and recursion bounds for one editor expression.
@@ -158,6 +160,14 @@ struct Token<'a> {
     end: usize,
 }
 
+enum Restriction {
+    Quantified(fn(ObjectPropertyExpression, ClassExpression) -> ClassExpression),
+    Cardinality(
+        fn(Cardinality, ObjectPropertyExpression, Option<ClassExpression>) -> ClassExpression,
+    ),
+    HasSelf,
+}
+
 impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
     fn disjunction(&mut self, depth: usize) -> Result<ClassExpression, ParseError> {
         let first = self.conjunction(depth)?;
@@ -234,13 +244,19 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
         depth: usize,
         inverse: bool,
     ) -> Result<ClassExpression, ParseError> {
-        let quantifier = self.peek()?;
-        let some = match quantifier.kind {
-            Kind::Word("some") => true,
-            Kind::Word("only") => false,
-            Kind::Word("min" | "max" | "exactly" | "value" | "Self" | "that") => {
+        let operator = self.peek()?;
+        let restriction = match operator.kind {
+            Kind::Word("some") => Restriction::Quantified(ClassExpression::object_some_values_from),
+            Kind::Word("only") => Restriction::Quantified(ClassExpression::object_all_values_from),
+            Kind::Word("min") => Restriction::Cardinality(ClassExpression::object_min_cardinality),
+            Kind::Word("max") => Restriction::Cardinality(ClassExpression::object_max_cardinality),
+            Kind::Word("exactly") => {
+                Restriction::Cardinality(ClassExpression::object_exact_cardinality)
+            }
+            Kind::Word("Self") => Restriction::HasSelf,
+            Kind::Word("value" | "that") => {
                 return Err(ParseError::Unsupported {
-                    offset: quantifier.offset,
+                    offset: operator.offset,
                 });
             }
             _ if !inverse => {
@@ -250,23 +266,47 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
             }
             _ => {
                 return Err(ParseError::Syntax {
-                    expected: "object restriction quantifier",
-                    offset: quantifier.offset,
+                    expected: "object restriction operator",
+                    offset: operator.offset,
                 });
             }
         };
-        self.cursor = quantifier.end;
+        self.cursor = operator.end;
         let iri = self.resolve(property, NameRole::ObjectProperty)?;
         let property = if inverse {
             ObjectPropertyExpression::inverse_of(iri)
         } else {
             ObjectPropertyExpression::named(iri)
         };
-        let filler = self.primary(self.descend(depth, quantifier.offset)?)?;
-        Ok(if some {
-            ClassExpression::object_some_values_from(property, filler)
-        } else {
-            ClassExpression::object_all_values_from(property, filler)
+        match restriction {
+            Restriction::Quantified(construct) => {
+                let filler = self.primary(self.descend(depth, operator.offset)?)?;
+                Ok(construct(property, filler))
+            }
+            Restriction::Cardinality(construct) => {
+                let cardinality = self.cardinality()?;
+                let next = self.peek()?;
+                let filler = match next.kind {
+                    Kind::End | Kind::Close | Kind::Word("and" | "or") => None,
+                    _ => Some(self.primary(self.descend(depth, next.offset)?)?),
+                };
+                Ok(construct(cardinality, property, filler))
+            }
+            Restriction::HasSelf => Ok(ClassExpression::object_has_self(property)),
+        }
+    }
+
+    fn cardinality(&mut self) -> Result<Cardinality, ParseError> {
+        let token = self.take()?;
+        if let Kind::Word(digits) = token.kind
+            && (digits == "0" || !digits.starts_with('0'))
+            && digits.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return Cardinality::try_new(digits).map_err(ParseError::Structure);
+        }
+        Err(ParseError::Syntax {
+            expected: "nonnegative integer",
+            offset: token.offset,
         })
     }
 

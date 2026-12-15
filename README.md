@@ -2,9 +2,12 @@
 
 `parse_class_expression` parses one bounded UTF-8 editor field into an
 `owl-structural-model` class expression. This slice supports named classes,
-grouping, Boolean `not`, `and` and `or`, and object `some` and `only` restrictions
-on named or inverse properties. Restriction fillers bind more tightly than
-`and`, which binds more tightly than `or`.
+grouping, Boolean `not`, `and` and `or`, and object `some`, `only`, `min`,
+`max`, `exactly` and `Self` restrictions on named or inverse properties.
+Cardinalities accept nonnegative decimal integers without leading zeros, with
+no machine-integer cutoff. An omitted cardinality filler means `owl:Thing`.
+Restriction fillers bind more tightly than `and`, which binds more tightly
+than `or`.
 
 The caller supplies its name resolution context and confirms each class or
 object property role. Bare names use the caller's default prefix. A resolver
@@ -15,8 +18,8 @@ byte offsets.
 
 The supported syntax follows the [2012 Manchester description grammar](https://www.w3.org/TR/2012/NOTE-owl2-manchester-syntax-20121211/#Descriptions)
 and its [SPARQL 1.0 names](https://www.w3.org/TR/2008/REC-rdf-sparql-query-20080115/#rPNAME_LN).
-Data restrictions, cardinalities, other unsupported expression productions,
-rendering, and full ontology documents remain separate implementation slices.
+Data restrictions, object value restrictions, individual enumerations,
+`that` conjunctions, rendering, and full ontology documents remain ahead.
 
 ## Standards and conformance targets
 
