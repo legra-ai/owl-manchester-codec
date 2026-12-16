@@ -1,8 +1,10 @@
 use iri_rfc3987::Iri;
-use owl_structural_model::{Axiom, EntityKind, Individual};
+use owl_structural_model::{Axiom, EntityKind, Individual, ObjectPropertyExpression};
 use tokio::io::AsyncRead;
 
-use super::{DocumentEvent, Kind, ManchesterReader, ReadError, Stage, Token};
+use super::{
+    DocumentEvent, Kind, ManchesterReader, ReadError, Stage, Token, annotation::IriOrLiteral,
+};
 use crate::valid_local_name;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -41,6 +43,50 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             Axiom::class_assertion(class, Individual::named(subject)),
             boundary,
         ))
+    }
+
+    pub(super) async fn individual_fact(
+        &mut self,
+        subject: Iri<String>,
+    ) -> Result<(Axiom, Option<Token>), ReadError> {
+        let token = self.required("fact property IRI").await?;
+        if matches!(&token.kind, Kind::Word(word) if word == "Annotations:") {
+            return Err(ReadError::Unsupported {
+                keyword: "annotated fact".to_owned(),
+                offset: token.offset,
+            });
+        }
+        let negative = matches!(&token.kind, Kind::Word(word) if word == "not");
+        let property = if negative {
+            let token = self.required("fact property IRI after not").await?;
+            self.resolve_iri(token)?
+        } else {
+            self.resolve_iri(token)?
+        };
+        let token = self.required("fact individual or literal").await?;
+        let value = self
+            .iri_or_literal(token, "anonymous fact individual")
+            .await?;
+        let subject = Individual::named(subject);
+        let axiom = match value {
+            IriOrLiteral::Iri(iri) => {
+                let property = ObjectPropertyExpression::named(property);
+                let target = Individual::named(iri);
+                if negative {
+                    Axiom::negative_object_property_assertion(property, subject, target)
+                } else {
+                    Axiom::object_property_assertion(property, subject, target)
+                }
+            }
+            IriOrLiteral::Literal(literal) => {
+                if negative {
+                    Axiom::negative_data_property_assertion(property, subject, literal)
+                } else {
+                    Axiom::data_property_assertion(property, subject, literal)
+                }
+            }
+        };
+        Ok((axiom, self.lexer.next().await?))
     }
 
     pub(super) async fn individual_relation(
