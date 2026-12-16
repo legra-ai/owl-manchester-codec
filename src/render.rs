@@ -3,7 +3,10 @@ use std::{fmt, num::NonZeroUsize};
 use iri_rfc3987::Iri;
 use owl_structural_model::{
     BuiltInEntity, Cardinality, ClassExpression, DataRange, Individual, ObjectPropertyExpression,
+    OwlDatatype, OwlLiteral,
 };
+
+use rdf_structural_model::LiteralFacets;
 
 use crate::{MAX_DEPTH, valid_local_name};
 
@@ -64,7 +67,7 @@ pub fn render_class_expression(
 /// Render a named datatype or Boolean combination as one bounded editor field.
 ///
 /// Full IRIs and grammar-required groups preserve datatype identity and
-/// grouping. Literal enumerations and facets are unsupported.
+/// grouping. Literal enumerations are supported. Facets are unsupported.
 pub fn render_data_range(range: &DataRange, limits: RenderLimits) -> Result<String, RenderError> {
     let mut renderer = Renderer::new(limits, None)?;
     renderer.range(range, Context::Description, 0)?;
@@ -131,7 +134,17 @@ impl<'a> Renderer<'a> {
                 self.push("not ")?;
                 self.range(operand, Context::PositivePrimary, self.descend(depth)?)
             }
-            DataOneOf(_) | DatatypeRestriction { .. } => Err(RenderError::Unsupported),
+            DataOneOf(values) => {
+                self.push("{")?;
+                for (index, value) in values.iter().enumerate() {
+                    if index != 0 {
+                        self.push(", ")?;
+                    }
+                    self.literal(value)?;
+                }
+                self.push("}")
+            }
+            DatatypeRestriction { .. } => Err(RenderError::Unsupported),
         }
     }
 
@@ -270,6 +283,37 @@ impl<'a> Renderer<'a> {
         self.expression(filler, Context::Primary, self.descend(depth)?)
     }
 
+    fn literal(&mut self, value: &OwlLiteral) -> Result<(), RenderError> {
+        let metadata = value.metadata();
+        self.check_iri(metadata.datatype())?;
+        self.push("\"")?;
+        self.check_output(value.lexical().len())?;
+        let mut start = 0;
+        for (index, ch) in value.lexical().char_indices() {
+            if matches!(ch, '\\' | '"') {
+                self.push(&value.lexical()[start..index])?;
+                self.push("\\")?;
+                start = index;
+            }
+        }
+        self.push(&value.lexical()[start..])?;
+        self.push("\"")?;
+        match metadata.facets() {
+            LiteralFacets::None if metadata.datatype().as_str() == OwlDatatype::String.as_str() => {
+                Ok(())
+            }
+            LiteralFacets::None => {
+                self.push("^^")?;
+                self.iri(metadata.datatype())
+            }
+            LiteralFacets::Language(tag) => {
+                self.push("@")?;
+                self.push(tag.as_str())
+            }
+            LiteralFacets::Directional { .. } => Err(RenderError::Unsupported),
+        }
+    }
+
     fn individual(&mut self, individual: &Individual) -> Result<(), RenderError> {
         match individual {
             Individual::Named(iri) => self.iri(iri),
@@ -321,11 +365,16 @@ impl<'a> Renderer<'a> {
     }
 
     fn push(&mut self, value: &str) -> Result<(), RenderError> {
+        self.check_output(value.len())?;
+        self.output.push_str(value);
+        Ok(())
+    }
+
+    fn check_output(&self, bytes: usize) -> Result<(), RenderError> {
         let limit = self.limits.output_bytes.get();
-        if value.len() > limit - self.output.len() {
+        if bytes > limit - self.output.len() {
             return Err(RenderError::OutputLimit { limit });
         }
-        self.output.push_str(value);
         Ok(())
     }
 }

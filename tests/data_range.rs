@@ -108,15 +108,10 @@ fn refuses_wrong_grammar_and_unimplemented_forms() {
             "{source}"
         );
     }
-    for source in ["integer[>= 1]", "{1, 2}", "{\"article\"}"] {
-        assert!(
-            matches!(
-                parse_data_range(source, limits(8), resolve),
-                Err(ParseError::Unsupported { .. })
-            ),
-            "{source}"
-        );
-    }
+    assert!(matches!(
+        parse_data_range("integer[>= 1]", limits(8), resolve),
+        Err(ParseError::Unsupported { .. })
+    ));
 }
 
 #[test]
@@ -179,9 +174,89 @@ fn renders_data_ranges_without_flattening_grouped_operands() {
         })
     );
     let literal_values =
-        DataRange::data_one_of(vec![owl_structural_model::OwlLiteral::string("value")]).unwrap();
+        DataRange::data_one_of(vec![owl_structural_model::OwlLiteral::directional(
+            "value",
+            rdf_structural_model::LanguageTag::try_new("en".to_owned()).unwrap(),
+            rdf_structural_model::BaseDirection::Ltr,
+        )])
+        .unwrap();
     assert_eq!(
         render_data_range(&literal_values, cap),
         Err(RenderError::Unsupported)
     );
+}
+
+#[test]
+fn preserves_all_manchester_literal_forms_in_data_enumerations() {
+    use owl_manchester_codec::{RenderLimits, render_data_range};
+
+    let text = r##"{ "a\"# } still quoted\\", "colour"@en-GB, "opaque"^^ex:Custom,
+        "lexical only" ^^ integer, +001, -12.50, -.5E+2f, 8F }"##;
+    let range = parse_data_range(text, limits(0), resolve).unwrap();
+    let DataRange::DataOneOf(values) = &range else {
+        panic!("expected data enumeration");
+    };
+    let actual: Vec<_> = values
+        .iter()
+        .map(|value| (value.lexical(), value.metadata().datatype().as_str()))
+        .collect();
+    assert_eq!(
+        actual,
+        [
+            ("a\"# } still quoted\\", OwlDatatype::String.as_str()),
+            (
+                "colour",
+                "http://www.w3.org/1999/02/22-rdf-syntax-ns#langString"
+            ),
+            ("opaque", "urn:datatype"),
+            ("lexical only", OwlDatatype::Integer.as_str()),
+            ("+001", OwlDatatype::Integer.as_str()),
+            ("-12.50", OwlDatatype::Decimal.as_str()),
+            ("-.5E+2", OwlDatatype::Float.as_str()),
+            ("8", OwlDatatype::Float.as_str()),
+        ]
+    );
+    let rendered = render_data_range(
+        &range,
+        RenderLimits {
+            output_bytes: NonZeroUsize::new(1024).unwrap(),
+            iri_bytes: limits(0).iri_bytes,
+            depth: 0,
+        },
+    )
+    .unwrap();
+    let mut parse_limit = limits(0);
+    parse_limit.input_bytes = NonZeroUsize::new(1024).unwrap();
+    assert_eq!(
+        parse_data_range(&rendered, parse_limit, resolve).unwrap(),
+        range
+    );
+    assert!(rendered.contains(r#""colour"@en-GB"#));
+}
+
+#[test]
+fn rejects_malformed_literals_before_exposing_a_range() {
+    for source in [
+        "{}",
+        "{1,}",
+        "{1 2}",
+        "{1.}",
+        "{1e4}",
+        "{1.e4f}",
+        "{1e+f}",
+        "{-f}",
+        r#"{"bad\n"}"#,
+        r#"{"unterminated}"#,
+        r#"{"hi"@en--rtl}"#,
+        r#"{"hi"^^}"#,
+        r#"{"hi"^^rdf:langString}"#,
+    ] {
+        assert!(
+            matches!(
+                parse_data_range(source, limits(8), resolve),
+                Err(ParseError::Syntax { .. })
+            ),
+            "{source}"
+        );
+    }
 }

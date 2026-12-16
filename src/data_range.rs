@@ -1,13 +1,13 @@
 use iri_rfc3987::Iri;
 use owl_structural_model::{DataRange, OwlDatatype};
 
-use crate::{Kind, Limits, Name, NameRole, ParseError, Parser, reserved};
+use crate::{Kind, Limits, Name, NameRole, ParseError, Parser, Token, reserved};
 
 /// Parse one complete, bounded Manchester data range.
 ///
 /// This accepts named datatypes and their Boolean combinations. The resolver
 /// confirms the datatype role, including for full IRIs and the four fixed
-/// datatype keywords. Literal enumerations and facets are unsupported.
+/// datatype keywords. Literal enumerations are supported. Facets are unsupported.
 pub fn parse_data_range(
     input: &str,
     limits: Limits,
@@ -19,7 +19,7 @@ pub fn parse_data_range(
     Ok(range)
 }
 
-impl<F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'_, F> {
+impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
     fn data_range(&mut self, depth: usize) -> Result<DataRange, ParseError> {
         let first = self.data_conjunction(depth)?;
         if !self.word("or")? {
@@ -72,20 +72,40 @@ impl<F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'_, F> {
                 }
                 Ok(range)
             }
-            Kind::OpenEnumeration => Err(ParseError::Unsupported {
-                offset: token.offset,
-            }),
-            Kind::Word(word) if let Some(datatype) = datatype_keyword(word) => self
-                .resolve_full(datatype.as_str(), NameRole::Datatype, token.offset)
-                .map(DataRange::datatype),
-            Kind::Word(word) if !reserved(word) => self
-                .resolve(token, NameRole::Datatype)
-                .map(DataRange::datatype),
-            Kind::Full(_) => self
-                .resolve(token, NameRole::Datatype)
-                .map(DataRange::datatype),
+            Kind::OpenEnumeration => self.data_enumeration(),
+            _ => self.datatype(token).map(DataRange::datatype),
+        }
+    }
+
+    fn data_enumeration(&mut self) -> Result<DataRange, ParseError> {
+        let mut values = Vec::new();
+        loop {
+            values.push(self.literal()?);
+            let delimiter = self.take()?;
+            match delimiter.kind {
+                Kind::Comma => {}
+                Kind::CloseEnumeration => {
+                    return DataRange::data_one_of(values).map_err(ParseError::Structure);
+                }
+                _ => {
+                    return Err(ParseError::Syntax {
+                        expected: "comma or closing brace",
+                        offset: delimiter.offset,
+                    });
+                }
+            }
+        }
+    }
+
+    pub(crate) fn datatype(&mut self, token: Token<'a>) -> Result<Iri<String>, ParseError> {
+        match token.kind {
+            Kind::Word(word) if let Some(datatype) = datatype_keyword(word) => {
+                self.resolve_full(datatype.as_str(), NameRole::Datatype, token.offset)
+            }
+            Kind::Word(word) if !reserved(word) => self.resolve(token, NameRole::Datatype),
+            Kind::Full(_) => self.resolve(token, NameRole::Datatype),
             _ => Err(ParseError::Syntax {
-                expected: "datatype or grouped data range",
+                expected: "datatype",
                 offset: token.offset,
             }),
         }
