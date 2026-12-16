@@ -6,7 +6,5 @@ mod lexical;
 mod operand;
 mod state;
 
-pub(crate) use lexical::{
-    frame_keyword, reserved, standard_prefix, valid_local_name, valid_name, valid_short,
-};
+pub(crate) use lexical::{frame_keyword, reserved};
 pub(crate) use state::{Kind, Parser, PrimaryForm, Restriction, Token};

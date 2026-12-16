@@ -1,10 +1,10 @@
-use std::{collections::BTreeMap, num::NonZeroUsize};
+use std::num::NonZeroUsize;
 
 use iri_rfc3987::Iri;
 use owl_structural_model::{Annotation, Axiom, OntologyId};
 use tokio::io::AsyncRead;
 
-use crate::{Limits, NameRole};
+use crate::{Limits, NameRole, prefixes::DocumentPrefixes};
 
 mod annotation;
 mod clause;
@@ -73,7 +73,7 @@ struct ClassExpressions {
 pub struct ManchesterReader<R> {
     lexer: Lexer<R>,
     limits: DocumentLimits,
-    prefixes: BTreeMap<String, Iri<String>>,
+    prefixes: DocumentPrefixes,
     lookahead: Option<Token>,
     stage: Stage,
     stopped: bool,
@@ -90,7 +90,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         Self {
             lexer: Lexer::new(source, Self::READ_AHEAD_BYTES, limits.token_bytes.get()),
             limits,
-            prefixes: BTreeMap::new(),
+            prefixes: DocumentPrefixes::new(),
             lookahead: None,
             stage: Stage::Prefixes,
             stopped: false,

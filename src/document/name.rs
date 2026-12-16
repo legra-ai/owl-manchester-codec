@@ -1,14 +1,14 @@
-use std::collections::BTreeMap;
-
+use iri_namespace::ExpansionError;
 use iri_rfc3987::Iri;
 use owl_structural_model::OntologyId;
-use rdf_winnow::pn::is_pn_chars_base;
 use tokio::io::AsyncRead;
 
 use super::{DocumentEvent, Kind, ManchesterReader, ReadError, Stage, Token, ontology_body};
 use crate::{
-    Name, data_range::datatype_keyword, frame_keyword, reserved, standard_prefix, valid_name,
-    valid_short,
+    Name,
+    data_range::datatype_keyword,
+    prefixes::{AbbreviatedIri, DocumentPrefixes},
+    reserved,
 };
 
 impl<R: AsyncRead + Unpin> ManchesterReader<R> {
@@ -28,12 +28,6 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         let Some(name) = word.strip_suffix(':') else {
             return Err(ReadError::PrefixDeclaration { offset });
         };
-        if (!name.is_empty()
-            && (reserved(name) || frame_keyword(name) || !valid_name(name, is_pn_chars_base)))
-            || self.prefixes.contains_key(name)
-        {
-            return Err(ReadError::PrefixDeclaration { offset });
-        }
         if self.prefixes.len() == self.limits.prefixes {
             return Err(ReadError::PrefixLimit {
                 limit: self.limits.prefixes,
@@ -48,15 +42,15 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             });
         };
         let namespace = self.full_iri(value, token.offset)?;
-        if standard_prefix(name).is_some_and(|fixed| fixed != namespace.as_str()) {
-            return Err(ReadError::PrefixDeclaration { offset });
-        }
+        self.prefixes
+            .declare(name, namespace.clone())
+            .map_err(|_| ReadError::PrefixDeclaration { offset })?;
         let name = name.to_owned();
-        self.prefixes.insert(name.clone(), namespace.clone());
         Ok(DocumentEvent::Prefix { name, namespace })
     }
 
     pub(super) async fn ontology(&mut self) -> Result<DocumentEvent, ReadError> {
+        self.prefixes.bind_standard();
         let ontology = self.optional_iri().await?;
         let identity = match ontology {
             Some(ontology) => match self.optional_iri().await? {
@@ -97,20 +91,23 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         let offset = token.offset;
         match token.kind {
             Kind::FullIri(value) => self.full_iri(value, offset),
-            Kind::Word(word) if !reserved(&word) && valid_short(&word) => {
-                let (prefix, local) = word.split_once(':').unwrap_or(("", &word));
-                let namespace = standard_prefix(prefix)
-                    .or_else(|| self.prefixes.get(prefix).map(Iri::as_str))
-                    .ok_or_else(|| ReadError::UnknownPrefix {
-                        name: prefix.to_owned(),
+            Kind::Word(word) if !reserved(&word) => {
+                let name = AbbreviatedIri::parse(&word).ok_or(ReadError::Syntax {
+                    expected: "Manchester IRI",
+                    offset,
+                })?;
+                let iri = self.prefixes.expand(name).map_err(|error| match error {
+                    ExpansionError::UnknownPrefix { prefix } => ReadError::UnknownPrefix {
+                        name: prefix,
                         offset,
-                    })?;
-                let length = namespace.len().saturating_add(local.len());
-                self.check_iri_limit(length, offset)?;
-                let mut full = String::with_capacity(length);
-                full.push_str(namespace);
-                full.push_str(local);
-                self.full_iri(full, offset)
+                    },
+                    _ => ReadError::Syntax {
+                        expected: "absolute RFC 3987 IRI",
+                        offset,
+                    },
+                })?;
+                self.check_iri_limit(iri.as_str().len(), offset)?;
+                Ok(iri)
             }
             _ => Err(ReadError::Syntax {
                 expected: "Manchester IRI",
@@ -136,19 +133,11 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
 }
 
 pub(super) fn resolve_document_name(
-    prefixes: &BTreeMap<String, Iri<String>>,
+    prefixes: &DocumentPrefixes,
     name: Name<'_>,
 ) -> Option<Iri<String>> {
     match name {
         Name::Full(iri) => Some(iri.into()),
-        Name::Short(short) => {
-            let (prefix, local) = short.split_once(':').unwrap_or(("", short));
-            let namespace =
-                standard_prefix(prefix).or_else(|| prefixes.get(prefix).map(Iri::as_str))?;
-            let mut value = String::with_capacity(namespace.len() + local.len());
-            value.push_str(namespace);
-            value.push_str(local);
-            Iri::parse_owned(value).ok()
-        }
+        Name::Short(short) => prefixes.expand(AbbreviatedIri::parse(short)?).ok(),
     }
 }

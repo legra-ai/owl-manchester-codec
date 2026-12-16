@@ -56,7 +56,7 @@ async fn primer_sample_ontology_round_trips() {
         events[5],
         DocumentEvent::Import(iri("http://example.org/otherOntologies/families.owl"))
     );
-    assert!(written.contains("\nClass: <http://example.com/owl/families/Person>\n"));
+    assert!(written.contains("\nClass: :Person\n"));
     assert_eq!(kinds(&events).len(), 31);
 }
 

@@ -57,7 +57,8 @@ validation.
 and import IRIs from a Tokio async source. Each call returns one event with
 bounded read-ahead, token and prefix storage. It accepts anonymous headers,
 uses the document's default prefix for bare names, and protects the
-predefined OWL prefixes. Import events contain identifiers for the caller
+predefined OWL prefixes. Prefix declarations and prefixed-name expansion use
+the `iri-namespace` prefix map with OWL 2's SPARQL 1.0 `PN_LOCAL` grammar. Import events contain identifiers for the caller
 to resolve. After imports, the reader streams ontology annotations with IRI,
 quoted, language-tagged, typed and numeric values. It preserves literal
 lexical forms, expanding numeric shorthand to the corresponding XSD datatype.
@@ -131,9 +132,12 @@ document.
 ## Writing ontology documents
 
 `ManchesterWriter` writes `DocumentEvent`s to a Tokio async sink. It consumes
-the reader's event stream in order. Between events it keeps only the open frame subject,
-so memory does not grow with the ontology. `RenderLimits::output_bytes` bounds
-the text of one event. All operands use full IRIs.
+the reader's event stream in order. Between events it keeps only the open frame
+subject and the declared prefixes, so memory does not grow with the ontology.
+`RenderLimits::output_bytes` bounds the text of one event. Prefix declarations
+keep full namespace IRIs; every other IRI is written as a prefixed name of the
+longest declared namespace whose remaining local part is a SPARQL 1.0
+`PN_LOCAL`, and as `<full IRI>` otherwise.
 
 The writer groups consecutive axioms by frame subject as they arrive. It does
 not reorder or buffer axioms. A declaration starts a new frame. Any other axiom

@@ -7,7 +7,7 @@ use super::{
     DocumentEvent, Kind, ManchesterReader, ReadError, Stage, Token,
     annotation::IndividualOrLiteral, operand::AnnotatedClass, unannotated_list_operand,
 };
-use crate::valid_local_name;
+use crate::prefixes::LOCAL_GRAMMAR;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum IndividualRelation {
@@ -164,7 +164,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 expected: "anonymous individual label",
                 offset,
             };
-            if !valid_local_name(label) {
+            if LOCAL_GRAMMAR.validate(label).is_err() {
                 return Err(invalid_label());
             }
             let scope = self

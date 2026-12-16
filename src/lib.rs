@@ -8,6 +8,7 @@ mod literal;
 mod name;
 mod parse_error;
 mod parser;
+mod prefixes;
 mod render;
 mod writer;
 
@@ -18,10 +19,7 @@ pub use limits::Limits;
 pub(crate) use limits::MAX_DEPTH;
 pub use name::{Name, NameRole};
 pub use parse_error::ParseError;
-pub(crate) use parser::{
-    Kind, Parser, Token, frame_keyword, reserved, standard_prefix, valid_local_name, valid_name,
-    valid_short,
-};
+pub(crate) use parser::{Kind, Parser, Token, frame_keyword, reserved};
 pub use render::{
     RenderError, RenderLimits, render_class_expression, render_data_range, render_individual_fact,
 };
