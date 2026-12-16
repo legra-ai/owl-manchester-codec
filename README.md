@@ -27,7 +27,15 @@ and its [SPARQL 1.0 names](https://www.w3.org/TR/2008/REC-rdf-sparql-query-20080
 a bounded UTF-8 editor field. It uses full IRIs and preserves structural
 grouping and operand occurrences. It writes unqualified cardinalities without
 an explicit `owl:Thing` filler. To render an anonymous individual, pass its
-document scope. Data restrictions and full ontology documents remain ahead.
+document scope.
+
+`parse_data_range` and `render_data_range` handle standalone Manchester
+data ranges with named datatypes, grouping, complement, intersection and
+union. The parser expands `integer`, `decimal`, `float` and `string` to
+their fixed XSD IRIs and asks the resolver to confirm `NameRole::Datatype`.
+The renderer writes full IRIs. Literal enumerations, datatype facets, data
+property restrictions in class expressions and full ontology documents
+remain ahead.
 
 ## Standards and conformance targets
 

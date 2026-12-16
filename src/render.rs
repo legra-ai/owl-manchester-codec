@@ -2,7 +2,7 @@ use std::{fmt, num::NonZeroUsize};
 
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    BuiltInEntity, Cardinality, ClassExpression, Individual, ObjectPropertyExpression,
+    BuiltInEntity, Cardinality, ClassExpression, DataRange, Individual, ObjectPropertyExpression,
 };
 
 use crate::{MAX_DEPTH, valid_local_name};
@@ -39,7 +39,7 @@ impl fmt::Display for RenderError {
             Self::BlankNodeLabel => {
                 f.write_str("anonymous individual label is not valid Manchester syntax")
             }
-            Self::Unsupported => f.write_str("data restriction rendering is unsupported"),
+            Self::Unsupported => f.write_str("Manchester rendering is unsupported for this form"),
         }
     }
 }
@@ -56,15 +56,18 @@ pub fn render_class_expression(
     limits: RenderLimits,
     blank_scope: Option<&Iri<String>>,
 ) -> Result<String, RenderError> {
-    if limits.depth > MAX_DEPTH {
-        return Err(RenderError::InvalidDepth);
-    }
-    let mut renderer = Renderer {
-        output: String::new(),
-        limits,
-        blank_scope,
-    };
+    let mut renderer = Renderer::new(limits, blank_scope)?;
     renderer.expression(expression, Context::Description, 0)?;
+    Ok(renderer.output)
+}
+
+/// Render a named datatype or Boolean combination as one bounded editor field.
+///
+/// Full IRIs and grammar-required groups preserve datatype identity and
+/// grouping. Literal enumerations and facets are unsupported.
+pub fn render_data_range(range: &DataRange, limits: RenderLimits) -> Result<String, RenderError> {
+    let mut renderer = Renderer::new(limits, None)?;
+    renderer.range(range, Context::Description, 0)?;
     Ok(renderer.output)
 }
 
@@ -82,7 +85,56 @@ struct Renderer<'a> {
     blank_scope: Option<&'a Iri<String>>,
 }
 
-impl Renderer<'_> {
+impl<'a> Renderer<'a> {
+    fn new(
+        limits: RenderLimits,
+        blank_scope: Option<&'a Iri<String>>,
+    ) -> Result<Self, RenderError> {
+        if limits.depth > MAX_DEPTH {
+            return Err(RenderError::InvalidDepth);
+        }
+        Ok(Self {
+            output: String::new(),
+            limits,
+            blank_scope,
+        })
+    }
+
+    fn range(
+        &mut self,
+        range: &DataRange,
+        context: Context,
+        depth: usize,
+    ) -> Result<(), RenderError> {
+        use DataRange::*;
+        let precedence = match range {
+            DataUnionOf(_) => Context::Description,
+            DataIntersectionOf(_) => Context::Conjunction,
+            DataComplementOf(_) => Context::Primary,
+            _ => Context::PositivePrimary,
+        };
+        if precedence < context {
+            let inner = self.descend(depth)?;
+            self.push("(")?;
+            self.range(range, Context::Description, inner)?;
+            return self.push(")");
+        }
+        match range {
+            Datatype(iri) => self.iri(iri),
+            DataIntersectionOf(operands) => {
+                self.boolean(operands, " and ", Context::Primary, depth, Self::range)
+            }
+            DataUnionOf(operands) => {
+                self.boolean(operands, " or ", Context::Conjunction, depth, Self::range)
+            }
+            DataComplementOf(operand) => {
+                self.push("not ")?;
+                self.range(operand, Context::PositivePrimary, self.descend(depth)?)
+            }
+            DataOneOf(_) | DatatypeRestriction { .. } => Err(RenderError::Unsupported),
+        }
+    }
+
     fn expression(
         &mut self,
         expression: &ClassExpression,
@@ -105,9 +157,15 @@ impl Renderer<'_> {
         match expression {
             Named(iri) => self.iri(iri),
             ObjectIntersectionOf(operands) => {
-                self.boolean(operands, " and ", Context::Primary, depth)
+                self.boolean(operands, " and ", Context::Primary, depth, Self::expression)
             }
-            ObjectUnionOf(operands) => self.boolean(operands, " or ", Context::Conjunction, depth),
+            ObjectUnionOf(operands) => self.boolean(
+                operands,
+                " or ",
+                Context::Conjunction,
+                depth,
+                Self::expression,
+            ),
             ObjectComplementOf(operand) => {
                 self.push("not ")?;
                 self.expression(operand, Context::PositivePrimary, self.descend(depth)?)
@@ -164,18 +222,19 @@ impl Renderer<'_> {
         }
     }
 
-    fn boolean(
+    fn boolean<T>(
         &mut self,
-        operands: &[ClassExpression],
+        operands: &[T],
         separator: &str,
         context: Context,
         depth: usize,
+        render: fn(&mut Self, &T, Context, usize) -> Result<(), RenderError>,
     ) -> Result<(), RenderError> {
         for (index, operand) in operands.iter().enumerate() {
             if index != 0 {
                 self.push(separator)?;
             }
-            self.expression(operand, context, depth)?;
+            render(self, operand, context, depth)?;
         }
         Ok(())
     }
