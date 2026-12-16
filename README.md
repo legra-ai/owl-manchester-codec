@@ -31,10 +31,13 @@ document scope.
 
 `parse_data_range` and `render_data_range` handle standalone Manchester
 data ranges with named datatypes, grouping, complement, intersection and
-union. The parser expands `integer`, `decimal`, `float` and `string` to
+union, plus literal enumerations in braces. Enumerations support quoted,
+typed, language-tagged and numeric literals. The renderer preserves their
+lexical values and writes numeric values as typed literals. The parser expands
+`integer`, `decimal`, `float` and `string` to
 their fixed XSD IRIs and asks the resolver to confirm `NameRole::Datatype`.
-The renderer writes full IRIs. Literal enumerations, datatype facets, data
-property restrictions in class expressions and full ontology documents
+The renderer writes full IRIs. Datatype facets, data property restrictions in
+class expressions and full ontology documents
 remain ahead.
 
 ## Standards and conformance targets

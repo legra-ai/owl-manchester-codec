@@ -11,6 +11,7 @@ use rdf_winnow::pn::{is_pn_chars, is_pn_chars_base, is_pn_chars_u};
 
 mod data_range;
 pub use data_range::parse_data_range;
+mod literal;
 mod render;
 pub use render::{RenderError, RenderLimits, render_class_expression, render_data_range};
 
@@ -538,7 +539,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
         Ok(token)
     }
 
-    fn peek(&self) -> Result<Token<'a>, ParseError> {
+    fn skip_space(&self) -> usize {
         let input = self.input;
         let mut offset = self.cursor;
         loop {
@@ -554,6 +555,12 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
                 .take_while(|&&b| !matches!(b, b'\r' | b'\n'))
                 .count();
         }
+        offset
+    }
+
+    fn peek(&self) -> Result<Token<'a>, ParseError> {
+        let input = self.input;
+        let offset = self.skip_space();
         let (kind, end) = match input.as_bytes().get(offset) {
             None => (Kind::End, offset),
             Some(b'(') => (Kind::Open, offset + 1),
