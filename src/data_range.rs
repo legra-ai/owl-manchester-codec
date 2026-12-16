@@ -189,7 +189,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
     }
 }
 
-fn datatype_keyword(word: &str) -> Option<OwlDatatype> {
+pub(crate) fn datatype_keyword(word: &str) -> Option<OwlDatatype> {
     match word {
         "integer" => Some(OwlDatatype::Integer),
         "decimal" => Some(OwlDatatype::Decimal),

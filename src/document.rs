@@ -1,11 +1,14 @@
 use std::{collections::BTreeMap, fmt, io, num::NonZeroUsize};
 
 use iri_rfc3987::Iri;
-use owl_structural_model::OntologyId;
+use owl_structural_model::{Axiom, Entity, EntityKind, OntologyId};
 use rdf_winnow::pn::is_pn_chars_base;
 use tokio::io::AsyncRead;
 
-use crate::{frame_keyword, reserved, standard_prefix, valid_name, valid_short};
+use crate::{
+    data_range::datatype_keyword, frame_keyword, reserved, standard_prefix, valid_local_name,
+    valid_name, valid_short,
+};
 
 mod lexer;
 use lexer::{Kind, Lexer, Token};
@@ -31,6 +34,7 @@ pub enum DocumentEvent {
     },
     Ontology(OntologyId),
     Import(Iri<String>),
+    Axiom(Box<Axiom>),
     End,
 }
 
@@ -118,15 +122,16 @@ impl std::error::Error for ReadError {
 enum Stage {
     Prefixes,
     Imports,
+    Frame(EntityKind),
     Done,
 }
 
-/// Tokio pull reader for Manchester prefixes, ontology identity, and imports.
+/// Tokio pull reader for Manchester headers and named declaration frames.
 ///
 /// The reader uses fixed read-ahead and bounded token and prefix storage. It
 /// leaves import resolution to the caller and returns a typed error at an
-/// ontology annotation or frame. An in-flight call that is dropped may have
-/// consumed input, so later calls refuse to resume.
+/// ontology annotation or unsupported frame clause. An in-flight call that
+/// is dropped may have consumed input, so later calls refuse to resume.
 pub struct ManchesterReader<R> {
     lexer: Lexer<R>,
     limits: DocumentLimits,
@@ -173,16 +178,12 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             offset,
         }) = token
         else {
-            if token.is_none() && self.stage == Stage::Imports {
+            if token.is_none() && self.stage != Stage::Prefixes {
                 self.stage = Stage::Done;
                 return Ok(DocumentEvent::End);
             }
             return Err(ReadError::Syntax {
-                expected: if self.stage == Stage::Prefixes {
-                    "Prefix: or Ontology:"
-                } else {
-                    "Import: or end of document"
-                },
+                expected: self.stage.expected(),
                 offset: token.map_or_else(|| self.lexer.offset(), |token| token.offset),
             });
         };
@@ -193,18 +194,46 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 let token = self.required("import IRI").await?;
                 Ok(DocumentEvent::Import(self.resolve_iri(token)?))
             }
-            (keyword_text, Stage::Imports) if ontology_body(keyword_text) => {
+            (word, Stage::Imports | Stage::Frame(_)) if let Some(kind) = entity_kind(word) => {
+                self.declaration(kind).await
+            }
+            ("Annotations:", Stage::Imports) => Err(ReadError::Unsupported { keyword, offset }),
+            (word, Stage::Imports | Stage::Frame(_)) if miscellaneous(word) => {
                 Err(ReadError::Unsupported { keyword, offset })
             }
-            (_, Stage::Prefixes) => Err(ReadError::Syntax {
-                expected: "Prefix: or Ontology:",
-                offset,
-            }),
+            (word, Stage::Frame(kind)) if frame_clause(*kind, word) => {
+                Err(ReadError::Unsupported { keyword, offset })
+            }
             _ => Err(ReadError::Syntax {
-                expected: "Import: or end of document",
+                expected: self.stage.expected(),
                 offset,
             }),
         }
+    }
+
+    async fn declaration(&mut self, kind: EntityKind) -> Result<DocumentEvent, ReadError> {
+        let token = self.required("entity IRI").await?;
+        let iri = match (&token.kind, kind) {
+            (Kind::Word(word), EntityKind::Datatype)
+                if let Some(datatype) = datatype_keyword(word) =>
+            {
+                self.check_iri_limit(datatype.as_str().len(), token.offset)?;
+                self.full_iri(datatype.as_str().to_owned(), token.offset)?
+            }
+            (Kind::Word(word), EntityKind::NamedIndividual)
+                if word.strip_prefix("_:").is_some_and(valid_local_name) =>
+            {
+                return Err(ReadError::Unsupported {
+                    keyword: "Individual:".to_owned(),
+                    offset: token.offset,
+                });
+            }
+            _ => self.resolve_iri(token)?,
+        };
+        self.stage = Stage::Frame(kind);
+        Ok(DocumentEvent::Axiom(Box::new(Axiom::declaration(
+            Entity::new(kind, iri),
+        ))))
     }
 
     async fn required(&mut self, expected: &'static str) -> Result<Token, ReadError> {
@@ -290,10 +319,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                         offset,
                     })?;
                 let length = namespace.len().saturating_add(local.len());
-                let limit = self.limits.token_bytes.get();
-                if length > limit {
-                    return Err(ReadError::TokenLimit { limit, offset });
-                }
+                self.check_iri_limit(length, offset)?;
                 let mut full = String::with_capacity(length);
                 full.push_str(namespace);
                 full.push_str(local);
@@ -306,6 +332,14 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         }
     }
 
+    fn check_iri_limit(&self, length: usize, offset: usize) -> Result<(), ReadError> {
+        let limit = self.limits.token_bytes.get();
+        if length > limit {
+            return Err(ReadError::TokenLimit { limit, offset });
+        }
+        Ok(())
+    }
+
     fn full_iri(&self, value: String, offset: usize) -> Result<Iri<String>, ReadError> {
         Iri::parse_owned(value).map_err(|_| ReadError::Syntax {
             expected: "absolute RFC 3987 IRI",
@@ -314,21 +348,78 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     }
 }
 
+impl Stage {
+    fn expected(&self) -> &'static str {
+        match self {
+            Self::Prefixes => "Prefix: or Ontology:",
+            Self::Imports => "Import:, ontology frame, or end of document",
+            Self::Frame(_) => "frame clause, ontology frame, or end of document",
+            Self::Done => "end of document",
+        }
+    }
+}
+
 fn ontology_body(word: &str) -> bool {
+    word == "Annotations:" || entity_kind(word).is_some() || miscellaneous(word)
+}
+
+fn entity_kind(word: &str) -> Option<EntityKind> {
+    match word {
+        "Datatype:" => Some(EntityKind::Datatype),
+        "Class:" => Some(EntityKind::Class),
+        "ObjectProperty:" => Some(EntityKind::ObjectProperty),
+        "DataProperty:" => Some(EntityKind::DataProperty),
+        "AnnotationProperty:" => Some(EntityKind::AnnotationProperty),
+        "Individual:" => Some(EntityKind::NamedIndividual),
+        _ => None,
+    }
+}
+
+fn miscellaneous(word: &str) -> bool {
     matches!(
         word,
-        "Annotations:"
-            | "Datatype:"
-            | "Class:"
-            | "ObjectProperty:"
-            | "DataProperty:"
-            | "AnnotationProperty:"
-            | "Individual:"
-            | "EquivalentClasses:"
+        "EquivalentClasses:"
             | "DisjointClasses:"
             | "EquivalentProperties:"
             | "DisjointProperties:"
             | "SameIndividual:"
             | "DifferentIndividuals:"
     )
+}
+
+fn frame_clause(kind: EntityKind, word: &str) -> bool {
+    if word == "Annotations:" {
+        return true;
+    }
+    match kind {
+        EntityKind::Datatype => word == "EquivalentTo:",
+        EntityKind::Class => matches!(
+            word,
+            "SubClassOf:" | "EquivalentTo:" | "DisjointWith:" | "DisjointUnionOf:" | "HasKey:"
+        ),
+        EntityKind::ObjectProperty => matches!(
+            word,
+            "Domain:"
+                | "Range:"
+                | "Characteristics:"
+                | "SubPropertyOf:"
+                | "EquivalentTo:"
+                | "DisjointWith:"
+                | "InverseOf:"
+                | "SubPropertyChain:"
+        ),
+        EntityKind::DataProperty => matches!(
+            word,
+            "Domain:"
+                | "Range:"
+                | "Characteristics:"
+                | "SubPropertyOf:"
+                | "EquivalentTo:"
+                | "DisjointWith:"
+        ),
+        EntityKind::AnnotationProperty => matches!(word, "Domain:" | "Range:" | "SubPropertyOf:"),
+        EntityKind::NamedIndividual => {
+            matches!(word, "Types:" | "Facts:" | "SameAs:" | "DifferentFrom:")
+        }
+    }
 }
