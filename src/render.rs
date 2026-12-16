@@ -1,0 +1,272 @@
+use std::{fmt, num::NonZeroUsize};
+
+use iri_rfc3987::Iri;
+use owl_structural_model::{
+    BuiltInEntity, Cardinality, ClassExpression, Individual, ObjectPropertyExpression,
+};
+
+use crate::{MAX_DEPTH, valid_local_name};
+
+/// Bounds for one rendered UTF-8 editor field.
+#[derive(Clone, Copy, Debug)]
+pub struct RenderLimits {
+    pub output_bytes: NonZeroUsize,
+    pub iri_bytes: NonZeroUsize,
+    /// Maximum parser nesting in the emitted field. At most 32.
+    pub depth: usize,
+}
+
+/// Failure to render a structural value within the supported syntax and limits.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RenderError {
+    OutputLimit { limit: usize },
+    IriLimit { limit: usize },
+    InvalidDepth,
+    DepthLimit { limit: usize },
+    BlankNodeScope,
+    BlankNodeLabel,
+    Unsupported,
+}
+
+impl fmt::Display for RenderError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::OutputLimit { limit } => write!(f, "rendered expression exceeds {limit} bytes"),
+            Self::IriLimit { limit } => write!(f, "IRI exceeds {limit} bytes"),
+            Self::InvalidDepth => write!(f, "nesting limit must be at most {MAX_DEPTH}"),
+            Self::DepthLimit { limit } => write!(f, "expression exceeds nesting limit {limit}"),
+            Self::BlankNodeScope => f.write_str("anonymous individual requires its document scope"),
+            Self::BlankNodeLabel => {
+                f.write_str("anonymous individual label is not valid Manchester syntax")
+            }
+            Self::Unsupported => f.write_str("data restriction rendering is unsupported"),
+        }
+    }
+}
+
+impl std::error::Error for RenderError {}
+
+/// Render one object class expression with full IRIs and grammar-required groups.
+///
+/// An anonymous individual requires the supplied document scope to match its
+/// identity. Its label must be legal Manchester syntax. Operand occurrences
+/// retain their stored order. No partial output is returned on error.
+pub fn render_class_expression(
+    expression: &ClassExpression,
+    limits: RenderLimits,
+    blank_scope: Option<&Iri<String>>,
+) -> Result<String, RenderError> {
+    if limits.depth > MAX_DEPTH {
+        return Err(RenderError::InvalidDepth);
+    }
+    let mut renderer = Renderer {
+        output: String::new(),
+        limits,
+        blank_scope,
+    };
+    renderer.expression(expression, Context::Description, 0)?;
+    Ok(renderer.output)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Context {
+    Description,
+    Conjunction,
+    Primary,
+    PositivePrimary,
+}
+
+struct Renderer<'a> {
+    output: String,
+    limits: RenderLimits,
+    blank_scope: Option<&'a Iri<String>>,
+}
+
+impl Renderer<'_> {
+    fn expression(
+        &mut self,
+        expression: &ClassExpression,
+        context: Context,
+        depth: usize,
+    ) -> Result<(), RenderError> {
+        use ClassExpression::*;
+        let precedence = match expression {
+            ObjectUnionOf(_) => Context::Description,
+            ObjectIntersectionOf(_) => Context::Conjunction,
+            ObjectComplementOf(_) => Context::Primary,
+            _ => Context::PositivePrimary,
+        };
+        if precedence < context {
+            let inner = self.descend(depth)?;
+            self.push("(")?;
+            self.expression(expression, Context::Description, inner)?;
+            return self.push(")");
+        }
+        match expression {
+            Named(iri) => self.iri(iri),
+            ObjectIntersectionOf(operands) => {
+                self.boolean(operands, " and ", Context::Primary, depth)
+            }
+            ObjectUnionOf(operands) => self.boolean(operands, " or ", Context::Conjunction, depth),
+            ObjectComplementOf(operand) => {
+                self.push("not ")?;
+                self.expression(operand, Context::PositivePrimary, self.descend(depth)?)
+            }
+            ObjectOneOf(individuals) => {
+                self.push("{")?;
+                for (index, individual) in individuals.iter().enumerate() {
+                    if index != 0 {
+                        self.push(", ")?;
+                    }
+                    self.individual(individual)?;
+                }
+                self.push("}")
+            }
+            ObjectSomeValuesFrom { property, filler } => {
+                self.filler(property, " some ", filler, depth)
+            }
+            ObjectAllValuesFrom { property, filler } => {
+                self.filler(property, " only ", filler, depth)
+            }
+            ObjectHasValue {
+                property,
+                individual,
+            } => {
+                self.property(property)?;
+                self.push(" value ")?;
+                self.individual(individual)
+            }
+            ObjectHasSelf { property } => {
+                self.property(property)?;
+                self.push(" Self")
+            }
+            ObjectMinCardinality {
+                cardinality,
+                property,
+                filler,
+            } => self.cardinality(property, " min ", cardinality, filler, depth),
+            ObjectMaxCardinality {
+                cardinality,
+                property,
+                filler,
+            } => self.cardinality(property, " max ", cardinality, filler, depth),
+            ObjectExactCardinality {
+                cardinality,
+                property,
+                filler,
+            } => self.cardinality(property, " exactly ", cardinality, filler, depth),
+            DataSomeValuesFrom { .. }
+            | DataAllValuesFrom { .. }
+            | DataHasValue { .. }
+            | DataMinCardinality { .. }
+            | DataMaxCardinality { .. }
+            | DataExactCardinality { .. } => Err(RenderError::Unsupported),
+        }
+    }
+
+    fn boolean(
+        &mut self,
+        operands: &[ClassExpression],
+        separator: &str,
+        context: Context,
+        depth: usize,
+    ) -> Result<(), RenderError> {
+        for (index, operand) in operands.iter().enumerate() {
+            if index != 0 {
+                self.push(separator)?;
+            }
+            self.expression(operand, context, depth)?;
+        }
+        Ok(())
+    }
+
+    fn filler(
+        &mut self,
+        property: &ObjectPropertyExpression,
+        operator: &str,
+        filler: &ClassExpression,
+        depth: usize,
+    ) -> Result<(), RenderError> {
+        self.property(property)?;
+        self.push(operator)?;
+        self.expression(filler, Context::Primary, self.descend(depth)?)
+    }
+
+    fn cardinality(
+        &mut self,
+        property: &ObjectPropertyExpression,
+        operator: &str,
+        cardinality: &Cardinality,
+        filler: &ClassExpression,
+        depth: usize,
+    ) -> Result<(), RenderError> {
+        self.property(property)?;
+        self.push(operator)?;
+        self.push(cardinality.as_str())?;
+        if matches!(filler, ClassExpression::Named(iri) if iri.as_str() == BuiltInEntity::Thing.as_str())
+        {
+            return Ok(());
+        }
+        self.push(" ")?;
+        self.expression(filler, Context::Primary, self.descend(depth)?)
+    }
+
+    fn individual(&mut self, individual: &Individual) -> Result<(), RenderError> {
+        match individual {
+            Individual::Named(iri) => self.iri(iri),
+            Individual::Anonymous(blank) => {
+                if self.blank_scope != Some(blank.scope()) {
+                    return Err(RenderError::BlankNodeScope);
+                }
+                self.check_iri(blank.scope())?;
+                if !valid_local_name(blank.label()) {
+                    return Err(RenderError::BlankNodeLabel);
+                }
+                self.push("_:")?;
+                self.push(blank.label())
+            }
+        }
+    }
+
+    fn property(&mut self, property: &ObjectPropertyExpression) -> Result<(), RenderError> {
+        match property {
+            ObjectPropertyExpression::Named(iri) => self.iri(iri),
+            ObjectPropertyExpression::InverseOf(iri) => {
+                self.push("inverse ")?;
+                self.iri(iri)
+            }
+        }
+    }
+
+    fn iri(&mut self, iri: &Iri<String>) -> Result<(), RenderError> {
+        self.check_iri(iri)?;
+        self.push("<")?;
+        self.push(iri.as_str())?;
+        self.push(">")
+    }
+
+    fn check_iri(&self, iri: &Iri<String>) -> Result<(), RenderError> {
+        let limit = self.limits.iri_bytes.get();
+        if iri.as_str().len() > limit {
+            return Err(RenderError::IriLimit { limit });
+        }
+        Ok(())
+    }
+
+    fn descend(&self, depth: usize) -> Result<usize, RenderError> {
+        let limit = self.limits.depth;
+        if depth >= limit {
+            return Err(RenderError::DepthLimit { limit });
+        }
+        Ok(depth + 1)
+    }
+
+    fn push(&mut self, value: &str) -> Result<(), RenderError> {
+        let limit = self.limits.output_bytes.get();
+        if value.len() > limit - self.output.len() {
+            return Err(RenderError::OutputLimit { limit });
+        }
+        self.output.push_str(value);
+        Ok(())
+    }
+}

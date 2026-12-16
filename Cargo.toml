@@ -9,6 +9,6 @@ license = "Apache-2.0"
 publish = false
 
 [dependencies]
-iri-rfc3987 = "0.3.21"
-owl-structural-model = "2.3.27"
+iri-rfc3987 = "0.3.22"
+owl-structural-model = "2.3.29"
 rdf-winnow = "0.1.2"

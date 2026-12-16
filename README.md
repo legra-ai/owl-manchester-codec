@@ -23,7 +23,11 @@ byte offsets.
 
 The supported syntax follows the [2012 Manchester description grammar](https://www.w3.org/TR/2012/NOTE-owl2-manchester-syntax-20121211/#Descriptions)
 and its [SPARQL 1.0 names](https://www.w3.org/TR/2008/REC-rdf-sparql-query-20080115/#rPNAME_LN).
-Data restrictions, rendering, and full ontology documents remain ahead.
+`render_class_expression` writes the same object class-expression forms to
+a bounded UTF-8 editor field. It uses full IRIs and preserves structural
+grouping and operand occurrences. It writes unqualified cardinalities without
+an explicit `owl:Thing` filler. To render an anonymous individual, pass its
+document scope. Data restrictions and full ontology documents remain ahead.
 
 ## Standards and conformance targets
 
