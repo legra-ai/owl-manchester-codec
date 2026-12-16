@@ -66,11 +66,15 @@ Flat `Annotations:` lists in named frames stream annotation assertions
 about the current entity. Annotation property frames also support
 `Domain:`, `Range:` and `SubPropertyOf:` lists with unannotated IRI operands.
 Class-frame `SubClassOf:`, `EquivalentTo:` and `DisjointWith:` clauses
-stream one axiom per named, unannotated operand. A comma, the next clause
-or frame keyword, or EOF establishes the operand boundary. Complex and
-annotated operands, other frame clauses, anonymous individual frames and
-miscellaneous axioms return a typed unsupported error.
-Require the final `End` event before accepting a complete document.
+stream one axiom per unannotated operand. By default the reader accepts
+named operands. Enable complex operands with `with_class_expressions`,
+which uses the editor expression parser on one bounded source span at a
+time. Document prefixes resolve the names. The caller supplies object and
+data property roles and may supply a blank-node scope. A top-level comma,
+the next clause or frame keyword, or EOF establishes the operand boundary.
+Annotations on operands, other frame clauses, anonymous individual frames
+and miscellaneous axioms return a typed unsupported error. Require the
+final `End` event before accepting a complete document.
 
 ## Standards and conformance targets
 

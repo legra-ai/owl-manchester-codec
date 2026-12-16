@@ -802,3 +802,176 @@ async fn streams_frame_annotations_and_refuses_nested_or_malformed_lists() {
         Err(ReadError::Syntax { .. })
     ));
 }
+
+fn class_limits(bytes: usize, depth: usize) -> owl_manchester_codec::Limits {
+    owl_manchester_codec::Limits {
+        input_bytes: NonZeroUsize::new(bytes).unwrap(),
+        iri_bytes: NonZeroUsize::new(128).unwrap(),
+        depth,
+    }
+}
+
+fn property_role(property: &Iri<String>, role: owl_manchester_codec::NameRole) -> bool {
+    use owl_manchester_codec::NameRole::*;
+    matches!(
+        (property.as_str(), role),
+        ("urn:ex:knows", ObjectProperty) | ("urn:ex:age", DataProperty)
+    )
+}
+
+#[tokio::test]
+async fn complex_class_items_share_editor_semantics_and_preserve_nested_delimiters() {
+    use owl_manchester_codec::{Name, NameRole, parse_class_expression_with_scope};
+    use owl_structural_model::{Axiom, ClassExpression, Entity};
+
+    let source = r##"Prefix: : <urn:ex:> Ontology: Class: C
+        SubClassOf: knows some (not (:A or <urn:ex:fragment#B>)), # skip comma, Class:
+            :age only (integer[>=4, <9] or {1, 2}),
+            :age only integer[>= "4"^^<http://www.w3.org/2001/XMLSchema#integer>]
+        EquivalentTo: :age value ",Annotations:"^^<urn:datatype>
+        DisjointWith: {:a, _:b} Class: D"##;
+    let scope = iri("urn:document");
+    let mut reader = ManchesterReader::new(source.as_bytes(), limits(96, 1))
+        .with_class_expressions(class_limits(512, 16), Some(scope.clone()), property_role);
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Prefix { .. }))
+    ));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Ontology(_)))
+    ));
+    let c = ClassExpression::named(iri("urn:ex:C"));
+    let expected = |input| {
+        parse_class_expression_with_scope(input, class_limits(512, 16), &scope, |name, role| {
+            let name = match name {
+                Name::Full(iri) => iri.as_str().to_owned(),
+                Name::Short(text) => format!("urn:ex:{}", text.strip_prefix(':').unwrap_or(text)),
+            };
+            let expanded = iri(&name);
+            if matches!(role, NameRole::DataProperty | NameRole::ObjectProperty)
+                && !property_role(&expanded, role)
+            {
+                None
+            } else {
+                Some(expanded)
+            }
+        })
+        .unwrap()
+    };
+    for axiom in [
+        Axiom::declaration(Entity::class(iri("urn:ex:C"))),
+        Axiom::sub_class_of(
+            c.clone(),
+            expected("knows some (not (:A or <urn:ex:fragment#B>))"),
+        ),
+        Axiom::sub_class_of(
+            c.clone(),
+            expected(":age only (integer[>=4, <9] or {1, 2})"),
+        ),
+        Axiom::sub_class_of(
+            c.clone(),
+            expected(":age only integer[>= \"4\"^^<http://www.w3.org/2001/XMLSchema#integer>]"),
+        ),
+        Axiom::equivalent_classes(vec![
+            c.clone(),
+            expected(":age value \",Annotations:\"^^<urn:datatype>"),
+        ])
+        .unwrap(),
+        Axiom::disjoint_classes(vec![c, expected("{:a, _:b}")]).unwrap(),
+        Axiom::declaration(Entity::class(iri("urn:ex:D"))),
+    ] {
+        assert_eq!(
+            reader.next_event().await.unwrap(),
+            Some(DocumentEvent::Axiom(Box::new(axiom)))
+        );
+    }
+    assert_eq!(reader.next_event().await.unwrap(), Some(DocumentEvent::End));
+}
+
+#[tokio::test]
+async fn bounds_one_complex_operand_without_waiting_for_a_later_item() {
+    let (mut writer, input) = duplex(512);
+    writer
+        .write_all(b"Ontology: Class: <urn:C> SubClassOf: not (<urn:B> or <urn:A>),")
+        .await
+        .unwrap();
+    let mut reader = ManchesterReader::new(input, limits(64, 0)).with_class_expressions(
+        class_limits(128, 4),
+        None,
+        property_role,
+    );
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Ontology(_)))
+    ));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Axiom(_)))
+    ));
+    {
+        let mut call = std::pin::pin!(reader.next_event());
+        poll_fn(|cx| {
+            assert!(matches!(
+                call.as_mut().poll(cx),
+                Poll::Ready(Ok(Some(DocumentEvent::Axiom(_))))
+            ));
+            Poll::Ready(())
+        })
+        .await;
+    }
+    writer.write_all(b" <urn:A> and <urn:B>").await.unwrap();
+    writer.shutdown().await.unwrap();
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Axiom(_)))
+    ));
+    assert_eq!(reader.next_event().await.unwrap(), Some(DocumentEvent::End));
+}
+
+#[tokio::test]
+async fn refuses_malformed_complex_operands_and_exposes_the_exact_source_span() {
+    use owl_manchester_codec::ParseError;
+
+    let input = "Ontology: Class: <urn:C> SubClassOf: <urn:p> some <urn:A>";
+    let start = input.find(" <urn:p>").unwrap();
+    let mut reader = ManchesterReader::new(input.as_bytes(), limits(64, 0)).with_class_expressions(
+        class_limits(128, 4),
+        None,
+        |_, _| false,
+    );
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Ontology(_)))
+    ));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Axiom(_)))
+    ));
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadError::ClassExpression { offset, error: ParseError::UnresolvedProperty { offset: 1 } }) if offset == start
+    ));
+    assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+
+    for (bytes, depth, tail) in [
+        (12, 8, "not (<urn:A> or <urn:B>)"),
+        (128, 1, "not (<urn:A> or <urn:B>)"),
+        (128, 8, "not (<urn:A>, <urn:B>]"),
+        (128, 8, "not (<urn:A> or <urn:B>"),
+    ] {
+        let input = format!("Ontology: Class: <urn:C> SubClassOf: {tail}");
+        let mut reader = ManchesterReader::new(input.as_bytes(), limits(64, 0))
+            .with_class_expressions(class_limits(bytes, depth), None, property_role);
+        assert!(matches!(
+            reader.next_event().await,
+            Ok(Some(DocumentEvent::Ontology(_)))
+        ));
+        assert!(matches!(
+            reader.next_event().await,
+            Ok(Some(DocumentEvent::Axiom(_)))
+        ));
+        assert!(reader.next_event().await.is_err(), "{tail}");
+        assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+    }
+}
