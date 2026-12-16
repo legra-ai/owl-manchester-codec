@@ -25,4 +25,4 @@ pub(crate) use parser::{
 pub use render::{
     RenderError, RenderLimits, render_class_expression, render_data_range, render_individual_fact,
 };
-pub use writer::{AsyncManchesterWriter, ManchesterWriter, WriteError};
+pub use writer::{ManchesterWriter, WriteError};
