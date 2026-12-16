@@ -15,7 +15,9 @@ mod document;
 pub use document::{DocumentEvent, DocumentLimits, ManchesterReader, ReadError};
 mod literal;
 mod render;
-pub use render::{RenderError, RenderLimits, render_class_expression, render_data_range};
+pub use render::{
+    RenderError, RenderLimits, render_class_expression, render_data_range, render_individual_fact,
+};
 
 const MAX_DEPTH: usize = 32;
 
