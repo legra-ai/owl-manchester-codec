@@ -80,8 +80,7 @@ expression configuration as class frames. Standalone `SameIndividual:` and
 `DifferentIndividuals:` collect one bounded list of at least two named
 individuals and emit a single axiom. `Facts:` streams positive and negative
 assertions with named individual or literal targets. It uses the existing token
-and expanded IRI limits. Annotated fact operands and anonymous individuals
-remain unsupported.
+and expanded IRI limits. Each fact can carry a flat `Annotations:` list bounded by the configured axiom operand limit. Nested annotations and anonymous individuals remain unsupported.
 
 Class-frame `SubClassOf:`, `EquivalentTo:` and `DisjointWith:` clauses
 stream one axiom per unannotated operand. By default the reader accepts

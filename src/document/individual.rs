@@ -50,12 +50,9 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         subject: Iri<String>,
     ) -> Result<(Axiom, Option<Token>), ReadError> {
         let token = self.required("fact property IRI").await?;
-        if matches!(&token.kind, Kind::Word(word) if word == "Annotations:") {
-            return Err(ReadError::Unsupported {
-                keyword: "annotated fact".to_owned(),
-                offset: token.offset,
-            });
-        }
+        let (annotations, token) = self
+            .leading_axiom_annotations(token, "fact property IRI")
+            .await?;
         let negative = matches!(&token.kind, Kind::Word(word) if word == "not");
         let property = if negative {
             let token = self.required("fact property IRI after not").await?;
@@ -86,7 +83,10 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 }
             }
         };
-        Ok((axiom, self.lexer.next().await?))
+        Ok((
+            axiom.with_annotations(annotations),
+            self.lexer.next().await?,
+        ))
     }
 
     pub(super) async fn individual_relation(

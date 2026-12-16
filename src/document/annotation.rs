@@ -1,5 +1,5 @@
 use iri_rfc3987::Iri;
-use owl_structural_model::{Annotation, AnnotationValue, OwlLiteral};
+use owl_structural_model::{Annotation, AnnotationValue, AxiomAnnotations, OwlLiteral};
 use rdf_structural_model::LanguageTag;
 use tokio::io::AsyncRead;
 
@@ -42,6 +42,30 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             IriOrLiteral::Literal(literal) => AnnotationValue::Literal(literal),
         };
         Ok((property, value))
+    }
+
+    pub(super) async fn leading_axiom_annotations(
+        &mut self,
+        token: Token,
+        operand: &'static str,
+    ) -> Result<(AxiomAnnotations, Token), ReadError> {
+        if !matches!(&token.kind, Kind::Word(word) if word == "Annotations:") {
+            return Ok((AxiomAnnotations::empty(), token));
+        }
+        let offset = token.offset;
+        let limit = self.axiom_operand_limit.get();
+        let mut annotations = Vec::new();
+        loop {
+            if annotations.len() == limit {
+                return Err(ReadError::AxiomOperandLimit { limit, offset });
+            }
+            let (property, value) = self.annotation_item().await?;
+            annotations.push(Annotation::new(property, value));
+            let boundary = self.required(operand).await?;
+            if !matches!(boundary.kind, Kind::Comma) {
+                return Ok((AxiomAnnotations::new(annotations), boundary));
+            }
+        }
     }
 
     pub(super) async fn iri_or_literal(
