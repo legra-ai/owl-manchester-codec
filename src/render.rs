@@ -49,7 +49,7 @@ impl fmt::Display for RenderError {
 
 impl std::error::Error for RenderError {}
 
-/// Render one object class expression with full IRIs and grammar-required groups.
+/// Render one class expression with full IRIs and grammar-required groups.
 ///
 /// An anonymous individual requires the supplied document scope to match its
 /// identity. Its label must be legal Manchester syntax. Operand occurrences
@@ -244,12 +244,32 @@ impl<'a> Renderer<'a> {
                 property,
                 filler,
             } => self.cardinality(property, " exactly ", cardinality, filler, depth),
-            DataSomeValuesFrom { .. }
-            | DataAllValuesFrom { .. }
-            | DataHasValue { .. }
-            | DataMinCardinality { .. }
-            | DataMaxCardinality { .. }
-            | DataExactCardinality { .. } => Err(RenderError::Unsupported),
+            DataSomeValuesFrom { properties, range } => {
+                self.data_quantifier(properties.as_slice(), " some ", range, depth)
+            }
+            DataAllValuesFrom { properties, range } => {
+                self.data_quantifier(properties.as_slice(), " only ", range, depth)
+            }
+            DataHasValue { property, value } => {
+                self.iri(property)?;
+                self.push(" value ")?;
+                self.literal(value)
+            }
+            DataMinCardinality {
+                cardinality,
+                property,
+                range,
+            } => self.data_cardinality(property, " min ", cardinality, range, depth),
+            DataMaxCardinality {
+                cardinality,
+                property,
+                range,
+            } => self.data_cardinality(property, " max ", cardinality, range, depth),
+            DataExactCardinality {
+                cardinality,
+                property,
+                range,
+            } => self.data_cardinality(property, " exactly ", cardinality, range, depth),
         }
     }
 
@@ -299,6 +319,40 @@ impl<'a> Renderer<'a> {
         }
         self.push(" ")?;
         self.expression(filler, Context::Primary, self.descend(depth)?)
+    }
+
+    fn data_quantifier(
+        &mut self,
+        properties: &[Iri<String>],
+        operator: &str,
+        range: &DataRange,
+        depth: usize,
+    ) -> Result<(), RenderError> {
+        let [property] = properties else {
+            return Err(RenderError::Unsupported);
+        };
+        self.iri(property)?;
+        self.push(operator)?;
+        self.range(range, Context::Primary, self.descend(depth)?)
+    }
+
+    fn data_cardinality(
+        &mut self,
+        property: &Iri<String>,
+        operator: &str,
+        cardinality: &Cardinality,
+        range: &DataRange,
+        depth: usize,
+    ) -> Result<(), RenderError> {
+        self.iri(property)?;
+        self.push(operator)?;
+        self.push(cardinality.as_str())?;
+        if matches!(range, DataRange::Datatype(iri) if iri.as_str() == BuiltInEntity::Literal.as_str())
+        {
+            return Ok(());
+        }
+        self.push(" ")?;
+        self.range(range, Context::Primary, self.descend(depth)?)
     }
 
     fn literal(&mut self, value: &OwlLiteral) -> Result<(), RenderError> {

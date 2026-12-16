@@ -50,7 +50,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
         }
     }
 
-    fn data_primary(&mut self, depth: usize) -> Result<DataRange, ParseError> {
+    pub(crate) fn data_primary(&mut self, depth: usize) -> Result<DataRange, ParseError> {
         let start = self.peek()?.offset;
         if self.word("not")? {
             return self

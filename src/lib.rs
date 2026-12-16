@@ -4,8 +4,8 @@ use std::{fmt, num::NonZeroUsize};
 
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    BlankNodeId, Cardinality, ClassExpression, Individual, ObjectPropertyExpression,
-    StructuralModelError,
+    BlankNodeId, BuiltInEntity, Cardinality, ClassExpression, DataRange, Individual,
+    ObjectPropertyExpression, OperandList, StructuralModelError,
 };
 use rdf_winnow::pn::{is_pn_chars, is_pn_chars_base, is_pn_chars_u};
 
@@ -41,6 +41,7 @@ pub enum Name<'a> {
 pub enum NameRole {
     Class,
     ObjectProperty,
+    DataProperty,
     NamedIndividual,
     Datatype,
 }
@@ -71,6 +72,12 @@ pub enum ParseError {
         role: NameRole,
         offset: usize,
     },
+    AmbiguousProperty {
+        offset: usize,
+    },
+    UnresolvedProperty {
+        offset: usize,
+    },
     ResolutionMismatch {
         offset: usize,
     },
@@ -96,6 +103,15 @@ impl fmt::Display for ParseError {
             Self::Unresolved { role, offset } => {
                 write!(f, "unresolved {role:?} name at byte {offset}")
             }
+            Self::AmbiguousProperty { offset } => {
+                write!(
+                    f,
+                    "both object and data property roles confirmed at byte {offset}"
+                )
+            }
+            Self::UnresolvedProperty { offset } => {
+                write!(f, "unresolved object or data property at byte {offset}")
+            }
             Self::ResolutionMismatch { offset } => {
                 write!(f, "resolver changed a fixed IRI at byte {offset}")
             }
@@ -116,6 +132,8 @@ impl std::error::Error for ParseError {
 /// Parse one complete Manchester class expression against the caller's name
 /// context. The resolver must confirm the requested role, including for
 /// full IRIs. Returning `None` refuses unresolved or wrongly typed names.
+/// For restriction operators shared by object and data properties, the
+/// resolver must confirm exactly one property role before the filler is read.
 ///
 /// This editor entry point operates on a caller-owned UTF-8 field.
 pub fn parse_class_expression(
@@ -186,11 +204,13 @@ enum PrimaryForm {
     Restriction,
 }
 
+#[derive(Clone, Copy)]
 enum Restriction {
-    Quantified(fn(ObjectPropertyExpression, ClassExpression) -> ClassExpression),
-    Cardinality(
-        fn(Cardinality, ObjectPropertyExpression, Option<ClassExpression>) -> ClassExpression,
-    ),
+    Some,
+    Only,
+    Min,
+    Max,
+    Exactly,
     HasSelf,
     HasValue,
 }
@@ -300,7 +320,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
                 return Err(ParseError::Syntax {
                     expected: match form {
                         PrimaryForm::Any => "class or restriction",
-                        PrimaryForm::Restriction => "object restriction",
+                        PrimaryForm::Restriction => "restriction",
                     },
                     offset: first.offset,
                 });
@@ -322,13 +342,11 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
     ) -> Result<ClassExpression, ParseError> {
         let operator = self.peek()?;
         let restriction = match operator.kind {
-            Kind::Word("some") => Restriction::Quantified(ClassExpression::object_some_values_from),
-            Kind::Word("only") => Restriction::Quantified(ClassExpression::object_all_values_from),
-            Kind::Word("min") => Restriction::Cardinality(ClassExpression::object_min_cardinality),
-            Kind::Word("max") => Restriction::Cardinality(ClassExpression::object_max_cardinality),
-            Kind::Word("exactly") => {
-                Restriction::Cardinality(ClassExpression::object_exact_cardinality)
-            }
+            Kind::Word("some") => Restriction::Some,
+            Kind::Word("only") => Restriction::Only,
+            Kind::Word("min") => Restriction::Min,
+            Kind::Word("max") => Restriction::Max,
+            Kind::Word("exactly") => Restriction::Exactly,
             Kind::Word("Self") => Restriction::HasSelf,
             Kind::Word("value") => Restriction::HasValue,
             Kind::Word("that") => {
@@ -343,38 +361,149 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
             }
             _ => {
                 return Err(ParseError::Syntax {
-                    expected: "object restriction operator",
+                    expected: "restriction operator",
                     offset: operator.offset,
                 });
             }
         };
         self.cursor = operator.end;
-        let iri = self.resolve(property, NameRole::ObjectProperty)?;
-        let property = if inverse {
-            ObjectPropertyExpression::inverse_of(iri)
-        } else {
-            ObjectPropertyExpression::named(iri)
-        };
+        if inverse || matches!(restriction, Restriction::HasSelf) {
+            let iri = self.resolve(property, NameRole::ObjectProperty)?;
+            let property = if inverse {
+                ObjectPropertyExpression::inverse_of(iri)
+            } else {
+                ObjectPropertyExpression::named(iri)
+            };
+            return self.object_restriction(restriction, property, depth, operator.offset);
+        }
+
+        let object = self.property_role(property, NameRole::ObjectProperty)?;
+        let data = self.property_role(property, NameRole::DataProperty)?;
+        match (object, data) {
+            (Some(iri), None) => self.object_restriction(
+                restriction,
+                ObjectPropertyExpression::named(iri),
+                depth,
+                operator.offset,
+            ),
+            (None, Some(iri)) => self.data_restriction(restriction, iri, depth, operator.offset),
+            (Some(_), Some(_)) => Err(ParseError::AmbiguousProperty {
+                offset: property.offset,
+            }),
+            (None, None) => Err(ParseError::UnresolvedProperty {
+                offset: property.offset,
+            }),
+        }
+    }
+
+    fn property_role(
+        &mut self,
+        property: Token<'a>,
+        role: NameRole,
+    ) -> Result<Option<Iri<String>>, ParseError> {
+        match self.resolve(property, role) {
+            Ok(iri) => Ok(Some(iri)),
+            Err(ParseError::Unresolved { .. }) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn object_restriction(
+        &mut self,
+        restriction: Restriction,
+        property: ObjectPropertyExpression,
+        depth: usize,
+        offset: usize,
+    ) -> Result<ClassExpression, ParseError> {
+        use ClassExpression as Expr;
         match restriction {
-            Restriction::Quantified(construct) => {
-                let filler =
-                    self.primary(self.descend(depth, operator.offset)?, PrimaryForm::Any)?;
-                Ok(construct(property, filler))
+            Restriction::Some | Restriction::Only => {
+                let filler = self.primary(self.descend(depth, offset)?, PrimaryForm::Any)?;
+                Ok(match restriction {
+                    Restriction::Some => Expr::object_some_values_from(property, filler),
+                    _ => Expr::object_all_values_from(property, filler),
+                })
             }
-            Restriction::Cardinality(construct) => {
+            Restriction::Min | Restriction::Max | Restriction::Exactly => {
                 let cardinality = self.cardinality()?;
-                let next = self.peek()?;
-                let filler = match next.kind {
-                    Kind::End | Kind::Close | Kind::Word("and" | "or") => None,
-                    _ => Some(self.primary(self.descend(depth, next.offset)?, PrimaryForm::Any)?),
-                };
-                Ok(construct(cardinality, property, filler))
+                let filler = self
+                    .cardinality_filler_depth(depth)?
+                    .map(|inner| self.primary(inner, PrimaryForm::Any))
+                    .transpose()?;
+                Ok(match restriction {
+                    Restriction::Min => Expr::object_min_cardinality(cardinality, property, filler),
+                    Restriction::Max => Expr::object_max_cardinality(cardinality, property, filler),
+                    _ => Expr::object_exact_cardinality(cardinality, property, filler),
+                })
             }
-            Restriction::HasSelf => Ok(ClassExpression::object_has_self(property)),
-            Restriction::HasValue => Ok(ClassExpression::object_has_value(
+            Restriction::HasSelf => Ok(Expr::object_has_self(property)),
+            Restriction::HasValue => Ok(Expr::object_has_value(property, self.individual()?)),
+        }
+    }
+
+    fn data_restriction(
+        &mut self,
+        restriction: Restriction,
+        property: Iri<String>,
+        depth: usize,
+        offset: usize,
+    ) -> Result<ClassExpression, ParseError> {
+        use ClassExpression as Expr;
+        match restriction {
+            Restriction::Some | Restriction::Only => {
+                let range = self.data_primary(self.descend(depth, offset)?)?;
+                let properties =
+                    OperandList::try_new(vec![property]).map_err(ParseError::Structure)?;
+                Ok(match restriction {
+                    Restriction::Some => Expr::DataSomeValuesFrom { properties, range },
+                    _ => Expr::DataAllValuesFrom { properties, range },
+                })
+            }
+            Restriction::Min | Restriction::Max | Restriction::Exactly => {
+                let cardinality = self.cardinality()?;
+                let range = if let Some(inner) = self.cardinality_filler_depth(depth)? {
+                    self.data_primary(inner)?
+                } else {
+                    DataRange::datatype(
+                        Iri::parse(BuiltInEntity::Literal.as_str())
+                            .expect("built-in rdfs:Literal IRI is valid")
+                            .into(),
+                    )
+                };
+                Ok(match restriction {
+                    Restriction::Min => Expr::DataMinCardinality {
+                        cardinality,
+                        property,
+                        range,
+                    },
+                    Restriction::Max => Expr::DataMaxCardinality {
+                        cardinality,
+                        property,
+                        range,
+                    },
+                    _ => Expr::DataExactCardinality {
+                        cardinality,
+                        property,
+                        range,
+                    },
+                })
+            }
+            Restriction::HasValue => Ok(Expr::DataHasValue {
                 property,
-                self.individual()?,
-            )),
+                value: self.literal()?,
+            }),
+            Restriction::HasSelf => Err(ParseError::Syntax {
+                expected: "data property restriction operator",
+                offset,
+            }),
+        }
+    }
+
+    fn cardinality_filler_depth(&self, depth: usize) -> Result<Option<usize>, ParseError> {
+        let next = self.peek()?;
+        match next.kind {
+            Kind::End | Kind::Close | Kind::Word("and" | "or") => Ok(None),
+            _ => self.descend(depth, next.offset).map(Some),
         }
     }
 
