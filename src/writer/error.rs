@@ -1,0 +1,75 @@
+use std::{fmt, io};
+
+use crate::RenderError;
+
+/// Failure to write one document event as Manchester syntax.
+#[derive(Debug)]
+pub enum WriteError {
+    /// The sink failed.
+    Io(io::Error),
+    /// An operand is outside the renderer's supported syntax or limits.
+    Render(RenderError),
+    /// The event cannot appear at this point of a Manchester document.
+    OutOfOrder {
+        event: &'static str,
+        expected: &'static str,
+    },
+    /// The prefix name or its namespace cannot be read back.
+    PrefixDeclaration { name: String },
+    /// Manchester syntax has no form for this structural value.
+    Unsupported { construct: &'static str },
+    /// An IRI annotation subject has no open frame for that IRI.
+    ///
+    /// The writer cannot choose an entity kind for a new frame from an IRI
+    /// alone, and a frame header would add a declaration.
+    UnframedAnnotation,
+    /// The sink was finished before the `End` event.
+    Incomplete,
+    /// An earlier write failed or was cancelled, so the output is incomplete.
+    Stopped,
+}
+
+impl fmt::Display for WriteError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(error) => write!(f, "Manchester output failed: {error}"),
+            Self::Render(error) => write!(f, "{error}"),
+            Self::OutOfOrder { event, expected } => {
+                write!(f, "{event} event out of order; expected {expected}")
+            }
+            Self::PrefixDeclaration { name } => {
+                write!(f, "prefix {name:?} cannot be declared in Manchester syntax")
+            }
+            Self::Unsupported { construct } => {
+                write!(f, "Manchester syntax cannot express {construct}")
+            }
+            Self::UnframedAnnotation => {
+                f.write_str("annotation assertion about an IRI without an open frame for it")
+            }
+            Self::Incomplete => f.write_str("document finished before its End event"),
+            Self::Stopped => f.write_str("writer stopped after a failed or cancelled event"),
+        }
+    }
+}
+
+impl std::error::Error for WriteError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io(error) => Some(error),
+            Self::Render(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+impl From<RenderError> for WriteError {
+    fn from(error: RenderError) -> Self {
+        Self::Render(error)
+    }
+}
+
+impl From<io::Error> for WriteError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}

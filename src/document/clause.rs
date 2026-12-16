@@ -128,7 +128,12 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         let (annotations, token) = self
             .annotated_token("annotation property clause IRI")
             .await?;
-        let target = self.resolve_iri(token)?;
+        // A range IRI may use a datatype keyword such as `integer`, as in
+        // the specification's own annotation property frame example.
+        let target = match clause {
+            AnnotationPropertyClause::Range => self.resolve_datatype(token)?,
+            _ => self.resolve_iri(token)?,
+        };
         let axiom = match clause {
             AnnotationPropertyClause::Domain => Axiom::annotation_property_domain(subject, target),
             AnnotationPropertyClause::Range => Axiom::annotation_property_range(subject, target),
