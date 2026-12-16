@@ -4,6 +4,7 @@ use super::ReadError;
 
 mod operand;
 use crate::literal::is_quoted_escape;
+pub(super) use operand::Operand;
 
 pub(super) enum Kind {
     FullIri(String),
@@ -13,6 +14,7 @@ pub(super) enum Kind {
     Comma,
     OpenGroup,
     OpenEnumeration,
+    OpenFacet,
 }
 
 pub(super) struct Token {
@@ -54,12 +56,13 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
                         .await?;
                     continue;
                 }
-                b',' | b'(' | b'{' => {
+                b',' | b'(' | b'{' | b'[' => {
                     self.advance();
                     match byte {
                         b',' => Kind::Comma,
                         b'(' => Kind::OpenGroup,
-                        _ => Kind::OpenEnumeration,
+                        b'{' => Kind::OpenEnumeration,
+                        _ => Kind::OpenFacet,
                     }
                 }
                 b'"' => Kind::Quoted(self.quoted(offset).await?),

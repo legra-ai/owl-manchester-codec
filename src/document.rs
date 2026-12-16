@@ -15,8 +15,10 @@ use crate::{
 
 mod annotation;
 mod key;
+mod property;
+use property::PropertyDescriptionClause;
 mod lexer;
-use lexer::{Kind, Lexer, Token};
+use lexer::{Kind, Lexer, Operand, Token};
 
 /// Resource bounds for the Manchester document reader.
 ///
@@ -84,6 +86,10 @@ pub enum ReadError {
         limit: usize,
         offset: usize,
     },
+    DataRange {
+        offset: usize,
+        error: ParseError,
+    },
     ClassExpression {
         /// Start of the original operand in the document. Embedded parser offsets are relative to this byte.
         offset: usize,
@@ -140,6 +146,9 @@ impl fmt::Display for ReadError {
                     "axiom starting at byte {offset} exceeds {limit} operands"
                 )
             }
+            Self::DataRange { offset, error } => {
+                write!(f, "data range starting at document byte {offset}: {error}")
+            }
             Self::ClassExpression { offset, error } => {
                 write!(
                     f,
@@ -155,7 +164,7 @@ impl std::error::Error for ReadError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io(error) => Some(error),
-            Self::ClassExpression { error, .. } => Some(error),
+            Self::ClassExpression { error, .. } | Self::DataRange { error, .. } => Some(error),
             _ => None,
         }
     }
@@ -181,6 +190,7 @@ enum FrameList {
     Class(ClassClause),
     Annotations,
     AnnotationProperty(AnnotationPropertyClause),
+    PropertyDescription(PropertyDescriptionClause),
 }
 
 impl FrameList {
@@ -188,6 +198,18 @@ impl FrameList {
         match (kind, word) {
             (_, "Annotations:") => Some(Self::Annotations),
             (EntityKind::Class, word) => ClassClause::parse(word).map(Self::Class),
+            (EntityKind::ObjectProperty, "Domain:") => Some(Self::PropertyDescription(
+                PropertyDescriptionClause::ObjectDomain,
+            )),
+            (EntityKind::ObjectProperty, "Range:") => Some(Self::PropertyDescription(
+                PropertyDescriptionClause::ObjectRange,
+            )),
+            (EntityKind::DataProperty, "Domain:") => Some(Self::PropertyDescription(
+                PropertyDescriptionClause::DataDomain,
+            )),
+            (EntityKind::DataProperty, "Range:") => Some(Self::PropertyDescription(
+                PropertyDescriptionClause::DataRange,
+            )),
             (EntityKind::AnnotationProperty, "Domain:") => {
                 Some(Self::AnnotationProperty(AnnotationPropertyClause::Domain))
             }
@@ -303,8 +325,8 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         }
     }
 
-    /// Enable complex class-frame operands with an explicit per-operand byte
-    /// and depth budget. The property resolver receives expanded IRIs and
+    /// Enable complex class descriptions and data ranges in frame clauses
+    /// with an explicit per-operand byte and depth budget. The property resolver receives expanded IRIs and
     /// confirms object and data roles, including declarations from imports.
     /// A document scope enables anonymous individuals inside expressions.
     pub fn with_class_expressions(
@@ -476,6 +498,9 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                     boundary,
                 )
             }
+            FrameList::PropertyDescription(clause) => {
+                self.property_description(clause, subject).await?
+            }
             FrameList::Annotations => {
                 let (property, value) = self.annotation_item().await?;
                 let axiom =
@@ -582,11 +607,46 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         keyword: &'static str,
         frame: Option<EntityKind>,
     ) -> Result<(ClassExpression, Option<Token>), ReadError> {
-        let context = self
+        let (operand, limits) = self.capture_expression_operand(keyword, frame).await?;
+        let ClassExpressions {
+            blank_scope,
+            resolve_property,
+            ..
+        } = self
             .class_expressions
             .as_mut()
             .expect("complex operands enabled");
-        let mut limits = context.limits;
+        let mut resolve = |name: Name<'_>, role: NameRole| {
+            let iri = resolve_document_name(&self.prefixes, name)?;
+            if matches!(role, NameRole::ObjectProperty | NameRole::DataProperty)
+                && !resolve_property(&iri, role)
+            {
+                return None;
+            }
+            Some(iri)
+        };
+        let object = if let Some(scope) = blank_scope {
+            parse_class_expression_with_scope(&operand.source, limits, scope, &mut resolve)
+        } else {
+            parse_class_expression(&operand.source, limits, &mut resolve)
+        }
+        .map_err(|error| ReadError::ClassExpression {
+            offset: operand.offset,
+            error,
+        })?;
+        Ok((object, operand.boundary))
+    }
+
+    async fn capture_expression_operand(
+        &mut self,
+        keyword: &'static str,
+        frame: Option<EntityKind>,
+    ) -> Result<(Operand, Limits), ReadError> {
+        let mut limits = self
+            .class_expressions
+            .as_ref()
+            .expect("complex operands enabled")
+            .limits;
         limits.iri_bytes = limits.iri_bytes.min(self.limits.token_bytes);
         let operand = self
             .lexer
@@ -602,36 +662,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 offset: operand.offset,
             });
         }
-        let mut resolve = |name: Name<'_>, role: NameRole| {
-            let iri = match name {
-                Name::Full(iri) => iri.into(),
-                Name::Short(short) => {
-                    let (prefix, local) = short.split_once(':').unwrap_or(("", short));
-                    let namespace = standard_prefix(prefix)
-                        .or_else(|| self.prefixes.get(prefix).map(Iri::as_str))?;
-                    let mut value = String::with_capacity(namespace.len() + local.len());
-                    value.push_str(namespace);
-                    value.push_str(local);
-                    Iri::parse_owned(value).ok()?
-                }
-            };
-            if matches!(role, NameRole::ObjectProperty | NameRole::DataProperty)
-                && !(context.resolve_property)(&iri, role)
-            {
-                return None;
-            }
-            Some(iri)
-        };
-        let object = if let Some(scope) = &context.blank_scope {
-            parse_class_expression_with_scope(&operand.source, limits, scope, &mut resolve)
-        } else {
-            parse_class_expression(&operand.source, limits, &mut resolve)
-        }
-        .map_err(|error| ReadError::ClassExpression {
-            offset: operand.offset,
-            error,
-        })?;
-        Ok((object, operand.boundary))
+        Ok((operand, limits))
     }
 
     async fn annotation_property_clause(
@@ -815,6 +846,24 @@ impl Stage {
             Self::Frame { .. } => "frame clause, ontology frame, or end of document",
             Self::Miscellaneous => "ontology frame, miscellaneous axiom, or end of document",
             Self::Done => "end of document",
+        }
+    }
+}
+
+fn resolve_document_name(
+    prefixes: &BTreeMap<String, Iri<String>>,
+    name: Name<'_>,
+) -> Option<Iri<String>> {
+    match name {
+        Name::Full(iri) => Some(iri.into()),
+        Name::Short(short) => {
+            let (prefix, local) = short.split_once(':').unwrap_or(("", short));
+            let namespace =
+                standard_prefix(prefix).or_else(|| prefixes.get(prefix).map(Iri::as_str))?;
+            let mut value = String::with_capacity(namespace.len() + local.len());
+            value.push_str(namespace);
+            value.push_str(local);
+            Iri::parse_owned(value).ok()
         }
     }
 }
