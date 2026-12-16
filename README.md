@@ -165,6 +165,34 @@ examples, write them and read them back to the same axiom multiset. A
 coverage document does the same for all 37 OWL 2 axiom kinds. See
 [`tests/w3c/SOURCE.md`](tests/w3c/SOURCE.md).
 
+## Benchmarks
+
+`cargo bench --bench comparison` compares the reader and writer with the
+Rust crates that read Manchester syntax: the nom reader and writer of
+[horned-owl](https://crates.io/crates/horned-owl) 7.1 and the pest reader of
+[horned-pest](https://crates.io/crates/horned-pest) 0.2. They are
+dev-dependencies only. The benchmark generates a 5.7 MB ontology with 20,000
+classes and individuals and 220,097 axioms: labels, named and restriction
+superclasses, unions, disjointness, types and facts. Set `BENCH_CLASSES` to
+change its size. Times are the best of five runs. Peak heap is the largest
+heap growth during one run, counted by a tracking allocator. The input
+model of each writer is built before the measurement.
+
+Results on an Apple M3 Max with Rust nightly 1.102:
+
+| Operation | Time | Throughput | Peak heap |
+| --- | ---: | ---: | ---: |
+| read, owl-manchester-codec, streamed | 155 ms | 35.3 MiB/s | < 0.1 MiB |
+| read, owl-manchester-codec, events collected | 164 ms | 33.4 MiB/s | 187.0 MiB |
+| read, horned-owl 7.1 | 462 ms | 11.8 MiB/s | 58.8 MiB |
+| read, horned-pest 0.2 | 1,802 ms | 3.0 MiB/s | 382.3 MiB |
+| write, owl-manchester-codec | 46 ms | 118.4 MiB/s | 23.5 MiB |
+| write, horned-owl 7.1 | 103 ms | 52.9 MiB/s | 50.0 MiB |
+
+The streamed reader keeps its memory bounded. When every event is
+collected, each axiom owns its IRI strings, so the collection takes more
+memory than horned-owl, which interns IRIs.
+
 ## Standards and conformance targets
 
 Support [OWL 2 Manchester Syntax, Second Edition](https://www.w3.org/TR/owl2-manchester-syntax/) with separate APIs for class expressions and complete ontology documents.
