@@ -1,6 +1,8 @@
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 
 use super::ReadError;
+
+mod operand;
 use crate::literal::is_quoted_escape;
 
 pub(super) enum Kind {

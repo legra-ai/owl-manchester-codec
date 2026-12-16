@@ -8,8 +8,9 @@ use rdf_winnow::pn::is_pn_chars_base;
 use tokio::io::AsyncRead;
 
 use crate::{
-    data_range::datatype_keyword, frame_keyword, reserved, standard_prefix, valid_local_name,
-    valid_name, valid_short,
+    Limits, Name, NameRole, ParseError, data_range::datatype_keyword, frame_keyword,
+    parse_class_expression, parse_class_expression_with_scope, reserved, standard_prefix,
+    valid_local_name, valid_name, valid_short,
 };
 
 mod annotation;
@@ -72,6 +73,11 @@ pub enum ReadError {
         name: String,
         offset: usize,
     },
+    ClassExpression {
+        /// Start of the original operand in the document. Embedded parser offsets are relative to this byte.
+        offset: usize,
+        error: ParseError,
+    },
     Stopped,
 }
 
@@ -108,6 +114,12 @@ impl fmt::Display for ReadError {
             Self::UnknownPrefix { name, offset } => {
                 write!(f, "undeclared prefix {name:?} at byte {offset}")
             }
+            Self::ClassExpression { offset, error } => {
+                write!(
+                    f,
+                    "class operand starting at document byte {offset}: {error}"
+                )
+            }
             Self::Stopped => f.write_str("reader stopped after a failed or cancelled event"),
         }
     }
@@ -117,6 +129,7 @@ impl std::error::Error for ReadError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io(error) => Some(error),
+            Self::ClassExpression { error, .. } => Some(error),
             _ => None,
         }
     }
@@ -186,6 +199,16 @@ impl ClassClause {
         }
     }
 
+    fn axiom(self, subject: ClassExpression, object: ClassExpression) -> Axiom {
+        match self {
+            Self::SubClassOf => Axiom::sub_class_of(subject, object),
+            Self::EquivalentTo => Axiom::equivalent_classes(vec![subject, object])
+                .expect("binary Manchester clause supplies two operands"),
+            Self::DisjointWith => Axiom::disjoint_classes(vec![subject, object])
+                .expect("binary Manchester clause supplies two operands"),
+        }
+    }
+
     fn spelling(self) -> &'static str {
         match self {
             Self::SubClassOf => "SubClassOf:",
@@ -193,6 +216,14 @@ impl ClassClause {
             Self::DisjointWith => "DisjointWith:",
         }
     }
+}
+
+type PropertyResolver = dyn FnMut(&Iri<String>, NameRole) -> bool + Send;
+
+struct ClassExpressions {
+    limits: Limits,
+    blank_scope: Option<Iri<String>>,
+    resolve_property: Box<PropertyResolver>,
 }
 
 /// Tokio pull reader for Manchester headers, annotations and supported frame clauses.
@@ -208,6 +239,7 @@ pub struct ManchesterReader<R> {
     lookahead: Option<Token>,
     stage: Stage,
     stopped: bool,
+    class_expressions: Option<ClassExpressions>,
 }
 
 impl<R: AsyncRead + Unpin> ManchesterReader<R> {
@@ -221,7 +253,26 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             lookahead: None,
             stage: Stage::Prefixes,
             stopped: false,
+            class_expressions: None,
         }
+    }
+
+    /// Enable complex class-frame operands with an explicit per-operand byte
+    /// and depth budget. The property resolver receives expanded IRIs and
+    /// confirms object and data roles, including declarations from imports.
+    /// A document scope enables anonymous individuals inside expressions.
+    pub fn with_class_expressions(
+        mut self,
+        limits: Limits,
+        blank_scope: Option<Iri<String>>,
+        resolve_property: impl FnMut(&Iri<String>, NameRole) -> bool + Send + 'static,
+    ) -> Self {
+        self.class_expressions = Some(ClassExpressions {
+            limits,
+            blank_scope,
+            resolve_property: Box::new(resolve_property),
+        });
+        self
     }
 
     pub async fn next_event(&mut self) -> Result<Option<DocumentEvent>, ReadError> {
@@ -328,6 +379,18 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         list: FrameList,
         entity: Entity,
     ) -> Result<DocumentEvent, ReadError> {
+        if let FrameList::Class(clause) = list
+            && self.class_expressions.is_some()
+        {
+            let (axiom, boundary) = self
+                .complex_class_clause(clause, entity.iri().clone())
+                .await?;
+            let next = self
+                .list_continues(boundary, Some(entity.kind()))?
+                .then_some(list);
+            self.stage = Stage::Frame { entity, next };
+            return Ok(DocumentEvent::Axiom(Box::new(axiom)));
+        }
         let subject = entity.iri().clone();
         let axiom = match list {
             FrameList::Class(clause) => self.class_clause(clause, subject).await?,
@@ -389,13 +452,67 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         }
         let subject = ClassExpression::named(subject);
         let object = ClassExpression::named(self.resolve_iri(token)?);
-        Ok(match clause {
-            ClassClause::SubClassOf => Axiom::sub_class_of(subject, object),
-            ClassClause::EquivalentTo => Axiom::equivalent_classes(vec![subject, object])
-                .expect("binary Manchester clause supplies two operands"),
-            ClassClause::DisjointWith => Axiom::disjoint_classes(vec![subject, object])
-                .expect("binary Manchester clause supplies two operands"),
-        })
+        Ok(clause.axiom(subject, object))
+    }
+
+    async fn complex_class_clause(
+        &mut self,
+        clause: ClassClause,
+        subject: Iri<String>,
+    ) -> Result<(Axiom, Option<Token>), ReadError> {
+        let context = self
+            .class_expressions
+            .as_mut()
+            .expect("complex operands enabled");
+        let mut limits = context.limits;
+        limits.iri_bytes = limits.iri_bytes.min(self.limits.token_bytes);
+        let operand = self
+            .lexer
+            .class_operand(limits.input_bytes.get(), |word| {
+                ontology_body(word) || frame_clause(EntityKind::Class, word)
+            })
+            .await?;
+        if !operand.has_operand
+            && matches!(&operand.boundary, Some(Token { kind: Kind::Word(word), .. }) if word == "Annotations:")
+        {
+            return Err(ReadError::Unsupported {
+                keyword: clause.spelling().to_owned(),
+                offset: operand.offset,
+            });
+        }
+        let mut resolve = |name: Name<'_>, role: NameRole| {
+            let iri = match name {
+                Name::Full(iri) => iri.into(),
+                Name::Short(short) => {
+                    let (prefix, local) = short.split_once(':').unwrap_or(("", short));
+                    let namespace = standard_prefix(prefix)
+                        .or_else(|| self.prefixes.get(prefix).map(Iri::as_str))?;
+                    let mut value = String::with_capacity(namespace.len() + local.len());
+                    value.push_str(namespace);
+                    value.push_str(local);
+                    Iri::parse_owned(value).ok()?
+                }
+            };
+            if matches!(role, NameRole::ObjectProperty | NameRole::DataProperty)
+                && !(context.resolve_property)(&iri, role)
+            {
+                return None;
+            }
+            Some(iri)
+        };
+        let object = if let Some(scope) = &context.blank_scope {
+            parse_class_expression_with_scope(&operand.source, limits, scope, &mut resolve)
+        } else {
+            parse_class_expression(&operand.source, limits, &mut resolve)
+        }
+        .map_err(|error| ReadError::ClassExpression {
+            offset: operand.offset,
+            error,
+        })?;
+        Ok((
+            clause.axiom(ClassExpression::named(subject), object),
+            operand.boundary,
+        ))
     }
 
     async fn annotation_property_clause(
