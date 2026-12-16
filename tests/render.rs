@@ -2,7 +2,7 @@ use std::num::NonZeroUsize;
 
 use iri_rfc3987::Iri;
 use owl_manchester_codec::{
-    Limits, Name, RenderError, RenderLimits, parse_class_expression_with_scope,
+    Limits, Name, NameRole, RenderError, RenderLimits, parse_class_expression_with_scope,
     render_class_expression,
 };
 use owl_structural_model::{BlankNodeId, ClassExpression, Individual};
@@ -43,9 +43,11 @@ fn object_expressions_round_trip_without_changing_grouping() {
                     depth: limits().depth,
                 },
                 &scope,
-                |name, _| match name {
-                    Name::Full(value) => Some(iri(value.as_str())),
-                    Name::Short(_) => None,
+                |name, role| match (name, role) {
+                    (Name::Full(value), role) if role != NameRole::DataProperty => {
+                        Some(iri(value.as_str()))
+                    }
+                    _ => None,
                 },
             )
             .unwrap()
@@ -129,14 +131,14 @@ fn bounds_rendered_bytes_iri_bytes_and_parser_nesting() {
 }
 
 #[test]
-fn refuses_data_class_expressions() {
+fn renders_data_value_restrictions() {
     let expression = ClassExpression::DataHasValue {
         property: iri("urn:p"),
         value: owl_structural_model::OwlLiteral::string("value"),
     };
     assert_eq!(
-        render_class_expression(&expression, limits(), None),
-        Err(RenderError::Unsupported)
+        render_class_expression(&expression, limits(), None).unwrap(),
+        "<urn:p> value \"value\""
     );
 }
 
