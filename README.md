@@ -74,6 +74,13 @@ property frames additionally support `InverseOf:` and ordered
 `SubPropertyChain:` clauses. Each property chain has at least two members
 and uses the same whole-axiom operand budget as class lists and keys.
 
+Named individual frames stream unannotated `Types:`, `SameAs:`, and
+`DifferentFrom:` one axiom per operand. `Types:` uses the same class
+expression configuration as class frames. Standalone `SameIndividual:` and
+`DifferentIndividuals:` collect one bounded list of at least two named
+individuals and emit a single axiom. Individual `Facts:` and annotated
+operands remain unsupported.
+
 Class-frame `SubClassOf:`, `EquivalentTo:` and `DisjointWith:` clauses
 stream one axiom per unannotated operand. By default the reader accepts
 named operands. Enable complex operands with `with_class_expressions`,

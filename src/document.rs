@@ -14,6 +14,8 @@ use crate::{
 };
 
 mod annotation;
+mod individual;
+use individual::IndividualRelation;
 mod key;
 mod property;
 use property::{PropertyDescriptionClause, PropertyRelation};
@@ -193,12 +195,21 @@ enum FrameList {
     PropertyDescription(PropertyDescriptionClause),
     PropertyRelation(PropertyRelation),
     PropertyCharacteristic,
+    IndividualType,
+    IndividualRelation(IndividualRelation),
 }
 
 impl FrameList {
     fn parse(kind: EntityKind, word: &str) -> Option<Self> {
         match (kind, word) {
             (_, "Annotations:") => Some(Self::Annotations),
+            (EntityKind::NamedIndividual, "Types:") => Some(Self::IndividualType),
+            (EntityKind::NamedIndividual, "SameAs:") => {
+                Some(Self::IndividualRelation(IndividualRelation::Same))
+            }
+            (EntityKind::NamedIndividual, "DifferentFrom:") => {
+                Some(Self::IndividualRelation(IndividualRelation::Different))
+            }
             (EntityKind::Class, word) => ClassClause::parse(word).map(Self::Class),
             (EntityKind::ObjectProperty, "Domain:") => Some(Self::PropertyDescription(
                 PropertyDescriptionClause::ObjectDomain,
@@ -467,6 +478,15 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 | Stage::OntologyAnnotations { .. }
                 | Stage::Frame { .. }
                 | Stage::Miscellaneous,
+            ) if let Some(relation) = IndividualRelation::miscellaneous(word) => {
+                self.whole_individual_relation(relation, offset).await
+            }
+            (
+                word,
+                Stage::Imports
+                | Stage::OntologyAnnotations { .. }
+                | Stage::Frame { .. }
+                | Stage::Miscellaneous,
             ) if miscellaneous(word) => Err(ReadError::Unsupported { keyword, offset }),
             (word, Stage::Frame { entity, .. })
                 if let Some(list) = FrameList::parse(entity.kind(), word) =>
@@ -528,6 +548,10 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 (axiom, self.lexer.next().await?)
             }
             FrameList::PropertyCharacteristic => self.property_characteristic(&entity).await?,
+            FrameList::IndividualType => self.individual_type(subject).await?,
+            FrameList::IndividualRelation(relation) => {
+                self.individual_relation(relation, subject).await?
+            }
             FrameList::Annotations => {
                 let (property, value) = self.annotation_item().await?;
                 let axiom =

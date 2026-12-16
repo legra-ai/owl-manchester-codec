@@ -73,7 +73,7 @@ async fn accepts_anonymous_and_named_identities_and_reports_frame_boundary() {
         assert_eq!(reader.next_event().await.unwrap(), Some(DocumentEvent::End));
     }
     let mut reader = ManchesterReader::new(
-        b"Ontology: SameIndividual: <urn:C>, <urn:D>".as_slice(),
+        b"Ontology: EquivalentProperties: <urn:C>, <urn:D>".as_slice(),
         limits(64, 0),
     );
     assert_eq!(
@@ -1676,4 +1676,207 @@ async fn refuses_partial_chains_annotated_relations_and_invalid_characteristics(
         reader.next_event().await,
         Err(ReadError::AxiomOperandLimit { limit: 2, .. })
     ));
+}
+
+#[tokio::test]
+async fn streams_named_individual_types_and_identity_relations() {
+    use owl_structural_model::{Axiom, ClassExpression, Entity, Individual};
+
+    let input = b"Prefix: : <urn:ex:> Ontology:
+        Individual: Alice Types: Person, :Agent
+          SameAs: :A, <urn:B> DifferentFrom: :C, :D
+        Individual: Bob Types: :Person";
+    let mut reader = ManchesterReader::new(input.as_slice(), limits(64, 1));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Prefix { .. }))
+    ));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Ontology(_)))
+    ));
+    let al = Individual::named(iri("urn:ex:Alice"));
+    let class = |name| ClassExpression::named(iri(name));
+    let individual = |name| Individual::named(iri(name));
+    for expected in [
+        Axiom::declaration(Entity::named_individual(iri("urn:ex:Alice"))),
+        Axiom::class_assertion(class("urn:ex:Person"), al.clone()),
+        Axiom::class_assertion(class("urn:ex:Agent"), al.clone()),
+        Axiom::same_individual(vec![al.clone(), individual("urn:ex:A")]).unwrap(),
+        Axiom::same_individual(vec![al.clone(), individual("urn:B")]).unwrap(),
+        Axiom::different_individuals(vec![al.clone(), individual("urn:ex:C")]).unwrap(),
+        Axiom::different_individuals(vec![al, individual("urn:ex:D")]).unwrap(),
+        Axiom::declaration(Entity::named_individual(iri("urn:ex:Bob"))),
+        Axiom::class_assertion(class("urn:ex:Person"), individual("urn:ex:Bob")),
+    ] {
+        assert_eq!(
+            reader.next_event().await.unwrap(),
+            Some(DocumentEvent::Axiom(Box::new(expected)))
+        );
+    }
+    assert_eq!(reader.next_event().await.unwrap(), Some(DocumentEvent::End));
+}
+
+#[tokio::test]
+async fn streams_complex_individual_type_before_the_next_operand_arrives() {
+    use owl_structural_model::{Axiom, ClassExpression, Individual};
+
+    let (mut writer, input) = duplex(256);
+    writer
+        .write_all(b"Ontology: Individual: <urn:i> Types: (<urn:A> or <urn:B>),")
+        .await
+        .unwrap();
+    let mut reader = ManchesterReader::new(input, limits(64, 0)).with_class_expressions(
+        class_limits(128, 8),
+        None,
+        property_role,
+    );
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Ontology(_)))
+    ));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Axiom(_)))
+    ));
+    {
+        let mut event = std::pin::pin!(reader.next_event());
+        poll_fn(|cx| {
+            let Poll::Ready(result) = event.as_mut().poll(cx) else {
+                panic!("reader waited for another type")
+            };
+            let class = ClassExpression::object_union_of(vec![
+                ClassExpression::named(iri("urn:A")),
+                ClassExpression::named(iri("urn:B")),
+            ])
+            .unwrap();
+            assert_eq!(
+                result.unwrap(),
+                Some(DocumentEvent::Axiom(Box::new(Axiom::class_assertion(
+                    class,
+                    Individual::named(iri("urn:i"))
+                ),)))
+            );
+            Poll::Ready(())
+        })
+        .await;
+    }
+    writer.shutdown().await.unwrap();
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadError::ClassExpression { .. })
+    ));
+    assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+}
+
+#[tokio::test]
+async fn emits_whole_individual_axioms_and_closes_the_preceding_frame() {
+    use owl_structural_model::{Axiom, Individual};
+
+    let input = b"Ontology: Individual: <urn:i>
+        SameIndividual: <urn:a>, <urn:b>, <urn:c>
+        DifferentIndividuals: <urn:d>, <urn:e>
+        Types: <urn:C>";
+    let mut reader = ManchesterReader::new(input.as_slice(), limits(64, 0))
+        .with_axiom_operand_limit(NonZeroUsize::new(3).unwrap());
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Ontology(_)))
+    ));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Axiom(_)))
+    ));
+    let named = |name| Individual::named(iri(name));
+    for expected in [
+        Axiom::same_individual(vec![named("urn:a"), named("urn:b"), named("urn:c")]).unwrap(),
+        Axiom::different_individuals(vec![named("urn:d"), named("urn:e")]).unwrap(),
+    ] {
+        if matches!(&expected, Axiom::DifferentIndividuals { .. }) {
+            // The next token is a frame-only clause, so its boundary cannot
+            // complete the miscellaneous axiom.
+            assert!(matches!(
+                reader.next_event().await,
+                Err(ReadError::Syntax { .. })
+            ));
+        } else {
+            assert_eq!(
+                reader.next_event().await.unwrap(),
+                Some(DocumentEvent::Axiom(Box::new(expected)))
+            );
+        }
+    }
+    assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+
+    let input = b"Ontology: DifferentIndividuals: <urn:d>, <urn:e>";
+    let mut reader = ManchesterReader::new(input.as_slice(), limits(64, 0));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Ontology(_)))
+    ));
+    assert_eq!(
+        reader.next_event().await.unwrap(),
+        Some(DocumentEvent::Axiom(Box::new(
+            Axiom::different_individuals(vec![named("urn:d"), named("urn:e")]).unwrap(),
+        )))
+    );
+    assert_eq!(reader.next_event().await.unwrap(), Some(DocumentEvent::End));
+}
+
+#[tokio::test]
+async fn validates_individual_list_shape_scope_and_budget() {
+    let malformed = [
+        ("Ontology: SameIndividual: <urn:a>", false),
+        ("Ontology: DifferentIndividuals: <urn:a>,", false),
+        ("Ontology: Individual: <urn:a> SameAs: \"literal\"", true),
+    ];
+    for (input, frame) in malformed {
+        let mut reader = ManchesterReader::new(input.as_bytes(), limits(64, 0));
+        assert!(matches!(
+            reader.next_event().await,
+            Ok(Some(DocumentEvent::Ontology(_)))
+        ));
+        if frame {
+            assert!(matches!(
+                reader.next_event().await,
+                Ok(Some(DocumentEvent::Axiom(_)))
+            ));
+        }
+        assert!(matches!(
+            reader.next_event().await,
+            Err(ReadError::Syntax { .. })
+        ));
+    }
+    let input = b"Ontology: SameIndividual: <urn:a>, <urn:b>, <urn:c>";
+    let mut reader = ManchesterReader::new(input.as_slice(), limits(64, 0))
+        .with_axiom_operand_limit(NonZeroUsize::new(2).unwrap());
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Ontology(_)))
+    ));
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadError::AxiomOperandLimit { limit: 2, .. })
+    ));
+    assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+    for input in [
+        "Ontology: SameIndividual: <urn:a>, _:b",
+        "Ontology: Individual: <urn:a> DifferentFrom: Annotations: rdfs:label \"x\" <urn:b>",
+    ] {
+        let mut reader = ManchesterReader::new(input.as_bytes(), limits(64, 0));
+        assert!(matches!(
+            reader.next_event().await,
+            Ok(Some(DocumentEvent::Ontology(_)))
+        ));
+        if input.contains("Individual: <urn:a> DifferentFrom:") {
+            assert!(matches!(
+                reader.next_event().await,
+                Ok(Some(DocumentEvent::Axiom(_)))
+            ));
+        }
+        assert!(matches!(
+            reader.next_event().await,
+            Err(ReadError::Unsupported { .. })
+        ));
+    }
 }
