@@ -2274,3 +2274,86 @@ async fn fact_annotations_share_scope_without_enabling_class_expressions() {
     );
     assert_eq!(reader.next_event().await.unwrap(), Some(DocumentEvent::End));
 }
+
+#[tokio::test]
+async fn streams_scoped_anonymous_fact_targets_before_next_operand() {
+    use owl_structural_model::{
+        Annotation, AnnotationValue, Axiom, AxiomAnnotations, BlankNodeId, Individual,
+        ObjectPropertyExpression,
+    };
+    let (mut writer, input) = duplex(256);
+    writer
+        .write_all(
+            b"Ontology: Individual: <urn:i> Facts: Annotations: rdfs:seeAlso _:b <urn:p> _:b,",
+        )
+        .await
+        .unwrap();
+    let scope = iri("urn:document");
+    let mut reader = ManchesterReader::new(input, limits(128, 0)).with_blank_scope(scope.clone());
+    let blank = BlankNodeId::try_new(scope, "b".to_owned()).unwrap();
+    let subject = Individual::named(iri("urn:i"));
+    let property = ObjectPropertyExpression::named(iri("urn:p"));
+    for _ in 0..2 {
+        reader.next_event().await.unwrap().unwrap();
+    }
+    let positive = Axiom::object_property_assertion(
+        property.clone(),
+        subject.clone(),
+        Individual::anonymous(blank.clone()),
+    )
+    .with_annotations(AxiomAnnotations::new(vec![Annotation::new(
+        iri("http://www.w3.org/2000/01/rdf-schema#seeAlso"),
+        AnnotationValue::AnonymousIndividual(blank.clone()),
+    )]));
+    {
+        let mut reading = std::pin::pin!(reader.next_event());
+        poll_fn(|cx| {
+            let Poll::Ready(result) = reading.as_mut().poll(cx) else {
+                panic!("reader waited for the next fact after the delimiter");
+            };
+            assert_eq!(
+                result.unwrap(),
+                Some(DocumentEvent::Axiom(Box::new(positive.clone())))
+            );
+            Poll::Ready(())
+        })
+        .await;
+    }
+    writer.write_all(b"not <urn:p> _:b").await.unwrap();
+    writer.shutdown().await.unwrap();
+    let negative =
+        Axiom::negative_object_property_assertion(property, subject, Individual::anonymous(blank));
+    assert_eq!(
+        reader.next_event().await.unwrap(),
+        Some(DocumentEvent::Axiom(Box::new(negative)))
+    );
+    assert_eq!(reader.next_event().await.unwrap(), Some(DocumentEvent::End));
+}
+
+#[tokio::test]
+async fn resolves_anonymous_individual_relation_operands_in_document_scope() {
+    use owl_structural_model::{Axiom, BlankNodeId, Individual};
+    let input = b"Ontology: Individual: <urn:i> SameAs: _:b DifferentFrom: _:c SameIndividual: _:b, _:c DifferentIndividuals: _:b, <urn:i>";
+    let scope = iri("urn:document");
+    let mut reader =
+        ManchesterReader::new(input.as_slice(), limits(128, 0)).with_blank_scope(scope.clone());
+    let blank = |label: &str| {
+        Individual::anonymous(BlankNodeId::try_new(scope.clone(), label.to_owned()).unwrap())
+    };
+    let named = Individual::named(iri("urn:i"));
+    for _ in 0..2 {
+        reader.next_event().await.unwrap().unwrap();
+    }
+    for axiom in [
+        Axiom::same_individual(vec![named.clone(), blank("b")]).unwrap(),
+        Axiom::different_individuals(vec![named.clone(), blank("c")]).unwrap(),
+        Axiom::same_individual(vec![blank("b"), blank("c")]).unwrap(),
+        Axiom::different_individuals(vec![blank("b"), named]).unwrap(),
+    ] {
+        assert_eq!(
+            reader.next_event().await.unwrap(),
+            Some(DocumentEvent::Axiom(Box::new(axiom)))
+        );
+    }
+    assert_eq!(reader.next_event().await.unwrap(), Some(DocumentEvent::End));
+}

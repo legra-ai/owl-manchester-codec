@@ -1,9 +1,9 @@
 use iri_rfc3987::Iri;
-use owl_structural_model::{Axiom, EntityKind, Individual, ObjectPropertyExpression};
+use owl_structural_model::{Axiom, BlankNodeId, EntityKind, Individual, ObjectPropertyExpression};
 use tokio::io::AsyncRead;
 
 use super::{
-    DocumentEvent, Kind, ManchesterReader, ReadError, Stage, Token, annotation::IriOrLiteral,
+    DocumentEvent, Kind, ManchesterReader, ReadError, Stage, Token, annotation::IndividualOrLiteral,
 };
 use crate::valid_local_name;
 
@@ -62,20 +62,19 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         };
         let token = self.required("fact individual or literal").await?;
         let value = self
-            .iri_or_literal(token, "anonymous fact individual")
+            .individual_or_literal(token, "anonymous fact individual")
             .await?;
         let subject = Individual::named(subject);
         let axiom = match value {
-            IriOrLiteral::Iri(iri) => {
+            IndividualOrLiteral::Individual(target) => {
                 let property = ObjectPropertyExpression::named(property);
-                let target = Individual::named(iri);
                 if negative {
                     Axiom::negative_object_property_assertion(property, subject, target)
                 } else {
                     Axiom::object_property_assertion(property, subject, target)
                 }
             }
-            IriOrLiteral::Literal(literal) => {
+            IndividualOrLiteral::Literal(literal) => {
                 if negative {
                     Axiom::negative_data_property_assertion(property, subject, literal)
                 } else {
@@ -94,7 +93,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         relation: IndividualRelation,
         subject: Iri<String>,
     ) -> Result<(Axiom, Option<Token>), ReadError> {
-        let operand = self.named_individual_operand().await?;
+        let operand = self.individual_operand().await?;
         let boundary = self.lexer.next().await?;
         Ok((
             relation.axiom(vec![Individual::named(subject), operand]),
@@ -113,7 +112,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             if operands.len() == limit {
                 return Err(ReadError::AxiomOperandLimit { limit, offset });
             }
-            operands.push(self.named_individual_operand().await?);
+            operands.push(self.individual_operand().await?);
             let boundary = self.lexer.next().await?;
             if !self.list_continues(boundary, None)? {
                 break;
@@ -121,7 +120,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         }
         if operands.len() < 2 {
             return Err(ReadError::Syntax {
-                expected: "at least two named individual operands",
+                expected: "at least two individual operands",
                 offset,
             });
         }
@@ -129,15 +128,46 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         Ok(DocumentEvent::Axiom(Box::new(relation.axiom(operands))))
     }
 
-    async fn named_individual_operand(&mut self) -> Result<Individual, ReadError> {
-        let token = self.required("named individual operand").await?;
+    async fn individual_operand(&mut self) -> Result<Individual, ReadError> {
+        let token = self.required("individual operand").await?;
         if let Kind::Word(word) = &token.kind
-            && (word == "Annotations:" || word.strip_prefix("_:").is_some_and(valid_local_name))
+            && word == "Annotations:"
         {
             return Err(ReadError::Unsupported {
                 keyword: word.clone(),
                 offset: token.offset,
             });
+        }
+        self.resolve_individual(token, "anonymous relation individual")
+    }
+
+    pub(super) fn resolve_individual(
+        &self,
+        token: Token,
+        anonymous_keyword: &'static str,
+    ) -> Result<Individual, ReadError> {
+        if let Kind::Word(word) = &token.kind
+            && let Some(label) = word.strip_prefix("_:")
+        {
+            let offset = token.offset;
+            let invalid_label = || ReadError::Syntax {
+                expected: "anonymous individual label",
+                offset,
+            };
+            if !valid_local_name(label) {
+                return Err(invalid_label());
+            }
+            let scope = self
+                .blank_scope
+                .as_ref()
+                .ok_or_else(|| ReadError::Unsupported {
+                    keyword: anonymous_keyword.to_owned(),
+                    offset,
+                })?;
+            self.check_iri_limit(scope.as_str().len(), offset)?;
+            return BlankNodeId::try_new(scope.clone(), label.to_owned())
+                .map(Individual::anonymous)
+                .map_err(|_| invalid_label());
         }
         self.resolve_iri(token).map(Individual::named)
     }

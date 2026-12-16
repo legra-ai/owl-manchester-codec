@@ -86,10 +86,12 @@ and uses the same whole-axiom operand budget as class lists and keys.
 Named individual frames stream unannotated `Types:`, `SameAs:`, and
 `DifferentFrom:` one axiom per operand. `Types:` uses the same class
 expression configuration as class frames. Standalone `SameIndividual:` and
-`DifferentIndividuals:` collect one bounded list of at least two named
-individuals and emit a single axiom. `Facts:` streams positive and negative
-assertions with named individual or literal targets. It uses the existing token
-and expanded IRI limits. Each fact can carry a flat `Annotations:` list bounded by the configured axiom operand limit. Nested annotations and anonymous fact subjects and objects remain unsupported.
+`DifferentIndividuals:` collect one bounded list of at least two
+individuals and emit a single axiom. When a document scope is supplied,
+individual relations also accept anonymous operands. `Facts:` streams positive and negative
+assertions with named individual, scoped anonymous individual or literal
+targets. It uses the existing token
+and expanded IRI limits. Each fact can carry a flat `Annotations:` list bounded by the configured axiom operand limit. Nested annotations and anonymous individual frames remain unsupported.
 
 Class-frame `SubClassOf:`, `EquivalentTo:` and `DisjointWith:` clauses
 stream one axiom per unannotated operand. By default the reader accepts

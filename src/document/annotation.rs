@@ -1,15 +1,13 @@
 use iri_rfc3987::Iri;
-use owl_structural_model::{
-    Annotation, AnnotationValue, AxiomAnnotations, BlankNodeId, OwlLiteral,
-};
+use owl_structural_model::{Annotation, AnnotationValue, AxiomAnnotations, Individual, OwlLiteral};
 use rdf_structural_model::LanguageTag;
 use tokio::io::AsyncRead;
 
 use super::{DocumentEvent, Kind, ManchesterReader, ReadError, Stage, Token};
-use crate::{literal::numeric_literal, valid_local_name};
+use crate::literal::numeric_literal;
 
-pub(super) enum IriOrLiteral {
-    Iri(Iri<String>),
+pub(super) enum IndividualOrLiteral {
+    Individual(Individual),
     Literal(OwlLiteral),
 }
 
@@ -36,35 +34,15 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         }
         let property = self.resolve_iri(property)?;
         let target = self.required("annotation value").await?;
-        if let Kind::Word(word) = &target.kind
-            && let Some(label) = word.strip_prefix("_:")
-        {
-            let offset = target.offset;
-            let invalid_label = || ReadError::Syntax {
-                expected: "anonymous individual label",
-                offset,
-            };
-            if !valid_local_name(label) {
-                return Err(invalid_label());
-            }
-            let scope = self
-                .blank_scope
-                .as_ref()
-                .ok_or_else(|| ReadError::Unsupported {
-                    keyword: "anonymous annotation value".to_owned(),
-                    offset,
-                })?;
-            self.check_iri_limit(scope.as_str().len(), offset)?;
-            let blank = BlankNodeId::try_new(scope.clone(), label.to_owned())
-                .map_err(|_| invalid_label())?;
-            return Ok((property, AnnotationValue::AnonymousIndividual(blank)));
-        }
         let value = match self
-            .iri_or_literal(target, "anonymous annotation value")
+            .individual_or_literal(target, "anonymous annotation value")
             .await?
         {
-            IriOrLiteral::Iri(iri) => AnnotationValue::Iri(iri),
-            IriOrLiteral::Literal(literal) => AnnotationValue::Literal(literal),
+            IndividualOrLiteral::Individual(Individual::Named(iri)) => AnnotationValue::Iri(iri),
+            IndividualOrLiteral::Individual(Individual::Anonymous(blank)) => {
+                AnnotationValue::AnonymousIndividual(blank)
+            }
+            IndividualOrLiteral::Literal(literal) => AnnotationValue::Literal(literal),
         };
         Ok((property, value))
     }
@@ -93,25 +71,23 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         }
     }
 
-    pub(super) async fn iri_or_literal(
+    pub(super) async fn individual_or_literal(
         &mut self,
         token: Token,
         anonymous_keyword: &'static str,
-    ) -> Result<IriOrLiteral, ReadError> {
+    ) -> Result<IndividualOrLiteral, ReadError> {
         let offset = token.offset;
         let literal = match token.kind {
             Kind::Quoted(lexical) => self.quoted_literal(lexical).await?,
             Kind::Word(ref word) if let Some(literal) = numeric_literal(word) => literal,
-            Kind::Word(ref word) if word.strip_prefix("_:").is_some_and(valid_local_name) => {
-                return Err(ReadError::Unsupported {
-                    keyword: anonymous_keyword.to_owned(),
-                    offset,
-                });
+            _ => {
+                return self
+                    .resolve_individual(token, anonymous_keyword)
+                    .map(IndividualOrLiteral::Individual);
             }
-            _ => return self.resolve_iri(token).map(IriOrLiteral::Iri),
         };
         self.check_iri_limit(literal.metadata().datatype().as_str().len(), offset)?;
-        Ok(IriOrLiteral::Literal(literal))
+        Ok(IndividualOrLiteral::Literal(literal))
     }
 
     async fn quoted_literal(&mut self, lexical: String) -> Result<OwlLiteral, ReadError> {
