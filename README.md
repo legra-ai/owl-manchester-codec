@@ -72,9 +72,13 @@ which uses the editor expression parser on one bounded source span at a
 time. Document prefixes resolve the names. The caller supplies object and
 data property roles and may supply a blank-node scope. A top-level comma,
 the next clause or frame keyword, or EOF establishes the operand boundary.
-Annotations on operands, other frame clauses, anonymous individual frames
-and miscellaneous axioms return a typed unsupported error. Require the
-final `End` event before accepting a complete document.
+`DisjointUnionOf:`, `EquivalentClasses:` and `DisjointClasses:` instead
+emit one axiom after reading the entire list. Each list needs at least two
+operands and defaults to a 256-operand budget. Override that budget with
+`with_axiom_operand_limit`. Annotated operands, other frame clauses,
+anonymous individual frames and other miscellaneous axioms return a typed
+unsupported error. Require the final `End` event before accepting a complete
+document.
 
 ## Standards and conformance targets
 
