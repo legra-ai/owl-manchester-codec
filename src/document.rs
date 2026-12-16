@@ -318,15 +318,14 @@ type PropertyResolver = dyn FnMut(&Iri<String>, NameRole) -> bool + Send;
 
 struct ClassExpressions {
     limits: Limits,
-    blank_scope: Option<Iri<String>>,
     resolve_property: Box<PropertyResolver>,
 }
 
 /// Tokio pull reader for Manchester headers, annotations and supported frame clauses.
 ///
 /// The reader uses fixed read-ahead and bounded token and prefix storage. It
-/// leaves import resolution to the caller. Nested and anonymous ontology
-/// annotations and unsupported frame clauses produce typed errors. Dropping
+/// leaves import resolution to the caller. Nested annotations and
+/// unsupported frame clauses produce typed errors. Dropping
 /// an in-flight call can consume input, so later calls refuse to resume.
 pub struct ManchesterReader<R> {
     lexer: Lexer<R>,
@@ -336,6 +335,7 @@ pub struct ManchesterReader<R> {
     stage: Stage,
     stopped: bool,
     class_expressions: Option<ClassExpressions>,
+    blank_scope: Option<Iri<String>>,
     axiom_operand_limit: NonZeroUsize,
 }
 
@@ -352,6 +352,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             stage: Stage::Prefixes,
             stopped: false,
             class_expressions: None,
+            blank_scope: None,
             axiom_operand_limit: NonZeroUsize::new(Self::DEFAULT_AXIOM_OPERAND_LIMIT).unwrap(),
         }
     }
@@ -359,18 +360,31 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     /// Enable complex class descriptions and data ranges in frame clauses
     /// with an explicit per-operand byte and depth budget. The property resolver receives expanded IRIs and
     /// confirms object and data roles, including declarations from imports.
-    /// A document scope enables anonymous individuals inside expressions.
+    /// A supplied scope applies to the entire document. Passing `None` keeps
+    /// any scope already set with `with_blank_scope`.
     pub fn with_class_expressions(
         mut self,
         limits: Limits,
         blank_scope: Option<Iri<String>>,
         resolve_property: impl FnMut(&Iri<String>, NameRole) -> bool + Send + 'static,
     ) -> Self {
+        if let Some(scope) = blank_scope {
+            self.blank_scope = Some(scope);
+        }
         self.class_expressions = Some(ClassExpressions {
             limits,
-            blank_scope,
             resolve_property: Box::new(resolve_property),
         });
+        self
+    }
+
+    /// Set the caller-owned identity scope for anonymous individuals.
+    ///
+    /// Reuse it for related fields from this document and choose a distinct
+    /// scope for each independently parsed document.
+    #[must_use]
+    pub fn with_blank_scope(mut self, scope: Iri<String>) -> Self {
+        self.blank_scope = Some(scope);
         self
     }
 
@@ -685,9 +699,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     ) -> Result<(ClassExpression, Option<Token>), ReadError> {
         let (operand, limits) = self.capture_expression_operand(keyword, frame).await?;
         let ClassExpressions {
-            blank_scope,
-            resolve_property,
-            ..
+            resolve_property, ..
         } = self
             .class_expressions
             .as_mut()
@@ -701,7 +713,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             }
             Some(iri)
         };
-        let object = if let Some(scope) = blank_scope {
+        let object = if let Some(scope) = &self.blank_scope {
             parse_class_expression_with_scope(&operand.source, limits, scope, &mut resolve)
         } else {
             parse_class_expression(&operand.source, limits, &mut resolve)
