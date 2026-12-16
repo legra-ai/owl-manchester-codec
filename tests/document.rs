@@ -477,3 +477,176 @@ async fn refuses_complex_or_annotated_operands_without_emitting_a_weaker_axiom()
         assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
     }
 }
+
+#[tokio::test]
+async fn streams_ontology_annotations_with_iris_and_each_literal_kind() {
+    use owl_structural_model::{Annotation, AnnotationValue, OwlDatatype, OwlLiteral};
+    use rdf_structural_model::LanguageTag;
+
+    let input = r##"Prefix: : <urn:ex:> Ontology: Import: <urn:dep>
+        Annotations: :link :Target, rdfs:label "a\"#x\\z"@en-GB,
+          :plain "hello", :count +001, :decimal -2.50, :float .5E+1f,
+          :typed "opaque"^^<urn:datatype>
+        Annotations: :builtin "007"^^integer
+        Class: :SomeClass"##;
+    let mut reader = ManchesterReader::new(input.as_bytes(), limits(96, 1));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Prefix { .. }))
+    ));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Ontology(_)))
+    ));
+    assert_eq!(
+        reader.next_event().await.unwrap(),
+        Some(DocumentEvent::Import(iri("urn:dep")))
+    );
+    let literal = AnnotationValue::Literal;
+    let typed = |lexical, datatype: OwlDatatype| {
+        literal(OwlLiteral::typed(lexical, iri(datatype.as_str())).unwrap())
+    };
+    for (property, value) in [
+        ("urn:ex:link", AnnotationValue::Iri(iri("urn:ex:Target"))),
+        (
+            "http://www.w3.org/2000/01/rdf-schema#label",
+            literal(OwlLiteral::language_tagged(
+                "a\"#x\\z",
+                LanguageTag::try_new("en-GB".to_owned()).unwrap(),
+            )),
+        ),
+        ("urn:ex:plain", literal(OwlLiteral::string("hello"))),
+        ("urn:ex:count", typed("+001", OwlDatatype::Integer)),
+        ("urn:ex:decimal", typed("-2.50", OwlDatatype::Decimal)),
+        ("urn:ex:float", typed(".5E+1", OwlDatatype::Float)),
+        (
+            "urn:ex:typed",
+            literal(OwlLiteral::typed("opaque", iri("urn:datatype")).unwrap()),
+        ),
+        ("urn:ex:builtin", typed("007", OwlDatatype::Integer)),
+    ] {
+        assert_eq!(
+            reader.next_event().await.unwrap(),
+            Some(DocumentEvent::OntologyAnnotation(Box::new(
+                Annotation::new(iri(property), value)
+            )))
+        );
+    }
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Axiom(_)))
+    ));
+    assert_eq!(reader.next_event().await.unwrap(), Some(DocumentEvent::End));
+}
+
+#[tokio::test]
+async fn delivers_one_annotation_before_reading_the_next_item() {
+    use owl_structural_model::{Annotation, AnnotationValue, OwlLiteral};
+
+    let (mut writer, input) = duplex(256);
+    writer
+        .write_all(b"Ontology: Annotations: <urn:label> \"ok\",")
+        .await
+        .unwrap();
+    let mut reader = ManchesterReader::new(input, limits(64, 0));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Ontology(_)))
+    ));
+    {
+        let mut call = std::pin::pin!(reader.next_event());
+        poll_fn(|cx| {
+            let Poll::Ready(result) = call.as_mut().poll(cx) else {
+                panic!("reader waited for a later annotation");
+            };
+            assert_eq!(
+                result.unwrap(),
+                Some(DocumentEvent::OntologyAnnotation(Box::new(
+                    Annotation::new(
+                        iri("urn:label"),
+                        AnnotationValue::Literal(OwlLiteral::string("ok"))
+                    )
+                )))
+            );
+            Poll::Ready(())
+        })
+        .await;
+    }
+    writer.shutdown().await.unwrap();
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadError::Syntax { .. })
+    ));
+    assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+}
+
+#[tokio::test]
+async fn refuses_bad_annotation_suffixes_nested_annotations_and_late_imports() {
+    for input in [
+        "Ontology: Annotations:",
+        "Ontology: Annotations: <urn:p>",
+        "Ontology: Annotations: <urn:p> \"a\" @en",
+        "Ontology: Annotations: <urn:p> \"a\"^^ <urn:t>",
+        "Ontology: Annotations: <urn:p> \"a\"@en--rtl",
+        "Ontology: Annotations: <urn:p> \"a\"^^rdf:langString",
+        "Ontology: Annotations: <urn:p> \"a\\n\"",
+        "Ontology: Annotations: <urn:p> \"a\" Import: <urn:late>",
+    ] {
+        let mut reader = ManchesterReader::new(input.as_bytes(), limits(64, 0));
+        assert!(matches!(
+            reader.next_event().await,
+            Ok(Some(DocumentEvent::Ontology(_)))
+        ));
+        assert!(
+            matches!(reader.next_event().await, Err(ReadError::Syntax { .. })),
+            "{input}"
+        );
+        assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+    }
+    for input in [
+        "Ontology: Annotations: Annotations: <urn:meta> <urn:target> <urn:p> <urn:v>",
+        "Ontology: Annotations: <urn:p> _:a",
+    ] {
+        let mut reader = ManchesterReader::new(input.as_bytes(), limits(64, 0));
+        assert!(matches!(
+            reader.next_event().await,
+            Ok(Some(DocumentEvent::Ontology(_)))
+        ));
+        assert!(
+            matches!(
+                reader.next_event().await,
+                Err(ReadError::Unsupported { .. })
+            ),
+            "{input}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn bounds_annotation_payload_and_implicit_datatype_expansion() {
+    let mut reader = ManchesterReader::new(
+        br#"Ontology: Annotations: <urn:p> "\\x\\y\\z\\a\\b""#.as_slice(),
+        limits(12, 0),
+    );
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Ontology(_)))
+    ));
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadError::TokenLimit { limit: 12, .. })
+    ));
+
+    let mut reader = ManchesterReader::new(
+        b"Ontology: Annotations: <urn:p> 1".as_slice(),
+        limits(20, 0),
+    );
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Ontology(_)))
+    ));
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadError::TokenLimit { limit: 20, .. })
+    ));
+}

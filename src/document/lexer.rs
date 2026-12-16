@@ -1,10 +1,13 @@
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 
 use super::ReadError;
+use crate::literal::is_quoted_escape;
 
 pub(super) enum Kind {
     FullIri(String),
     Word(String),
+    Quoted(String),
+    DatatypeMarker,
     Comma,
     OpenGroup,
     OpenEnumeration,
@@ -57,6 +60,18 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
                         _ => Kind::OpenEnumeration,
                     }
                 }
+                b'"' => Kind::Quoted(self.quoted(offset).await?),
+                b'^' => {
+                    self.advance();
+                    if self.peek().await? != Some(b'^') {
+                        return Err(ReadError::Syntax {
+                            expected: "datatype marker ^^",
+                            offset,
+                        });
+                    }
+                    self.advance();
+                    Kind::DatatypeMarker
+                }
                 b'<' => {
                     self.advance();
                     let value = self.take_until(offset, |byte| byte == b'>').await?;
@@ -80,6 +95,52 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
             return Ok(Some(Token { kind, offset }));
         }
         Ok(None)
+    }
+
+    pub async fn literal_suffix(&mut self) -> Result<Option<Token>, ReadError> {
+        if matches!(self.peek().await?, Some(b'@' | b'^')) {
+            self.next().await
+        } else {
+            Ok(None)
+        }
+    }
+
+    async fn quoted(&mut self, offset: usize) -> Result<String, ReadError> {
+        self.advance();
+        let mut payload = Vec::new();
+        let start = self.offset;
+        let mut escaped = false;
+        while let Some(byte) = self.peek().await? {
+            if !escaped && byte == b'"' {
+                self.advance();
+                return String::from_utf8(payload).map_err(|_| ReadError::Utf8 { offset });
+            }
+            if self.offset - start == self.limit {
+                return Err(ReadError::TokenLimit {
+                    limit: self.limit,
+                    offset,
+                });
+            }
+            if escaped {
+                if !is_quoted_escape(char::from(byte)) {
+                    return Err(ReadError::Syntax {
+                        expected: "escaped quotation mark or backslash",
+                        offset: self.offset - 1,
+                    });
+                }
+                payload.push(byte);
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else {
+                payload.push(byte);
+            }
+            self.advance();
+        }
+        Err(ReadError::Syntax {
+            expected: "closing quotation mark",
+            offset,
+        })
     }
 
     async fn peek(&mut self) -> Result<Option<u8>, ReadError> {
@@ -142,5 +203,6 @@ fn delimiter(byte: u8) -> bool {
             | b'{'
             | b'}'
             | b','
+            | b'^'
     )
 }

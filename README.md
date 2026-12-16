@@ -47,21 +47,26 @@ nine Manchester facet spellings and preserve their exact literal values.
 Facet applicability and lexical or value-space validation belong to OWL
 validation.
 
-## Streaming ontology headers and declarations
+## Streaming ontology documents
 
 `ManchesterReader` reads prefixes, the ontology IRI and optional version IRI,
 and import IRIs from a Tokio async source. Each call returns one event with
 bounded read-ahead, token and prefix storage. It accepts anonymous headers,
 uses the document's default prefix for bare names, and protects the
 predefined OWL prefixes. Import events contain identifiers for the caller
-to resolve. The reader streams declaration axioms for each named class,
+to resolve. After imports, the reader streams ontology annotations with IRI,
+quoted, language-tagged, typed and numeric values. It preserves literal
+lexical forms, expanding numeric shorthand to the corresponding XSD datatype.
+Nested annotations and anonymous annotation values remain unsupported.
+
+The reader streams declaration axioms for each named class,
 datatype, object property, data property, annotation property and individual
 frame. It emits each declaration as soon as its frame name is read.
 Class-frame `SubClassOf:`, `EquivalentTo:` and `DisjointWith:` clauses
 stream one axiom per named, unannotated operand. A comma, the next clause
 or frame keyword, or EOF establishes the operand boundary. Complex and
-annotated operands, other frame clauses, ontology annotations, anonymous
-individual frames and miscellaneous axioms return a typed unsupported error.
+annotated operands, other frame clauses, anonymous individual frames and
+miscellaneous axioms return a typed unsupported error.
 Require the final `End` event before accepting a complete document.
 
 ## Standards and conformance targets
