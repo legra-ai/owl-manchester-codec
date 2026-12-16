@@ -1,4 +1,4 @@
-//! Bounded OWL 2 Manchester class expression and data range codecs for editors.
+//! Bounded OWL 2 Manchester editor codecs and an async ontology header reader.
 
 use std::{fmt, num::NonZeroUsize};
 
@@ -11,6 +11,8 @@ use rdf_winnow::pn::{is_pn_chars, is_pn_chars_base, is_pn_chars_u};
 
 mod data_range;
 pub use data_range::parse_data_range;
+mod document;
+pub use document::{DocumentEvent, DocumentLimits, ManchesterReader, ReadError};
 mod literal;
 mod render;
 pub use render::{RenderError, RenderLimits, render_class_expression, render_data_range};
