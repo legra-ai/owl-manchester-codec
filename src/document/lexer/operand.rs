@@ -33,7 +33,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
     pub(in crate::document) async fn class_operand(
         &mut self,
         limit: usize,
-        is_keyword: fn(&str) -> bool,
+        is_keyword: impl Fn(&str) -> bool,
     ) -> Result<Operand, ReadError> {
         let mut capture = Capture {
             bytes: Vec::new(),

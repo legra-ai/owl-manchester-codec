@@ -73,6 +73,10 @@ pub enum ReadError {
         name: String,
         offset: usize,
     },
+    AxiomOperandLimit {
+        limit: usize,
+        offset: usize,
+    },
     ClassExpression {
         /// Start of the original operand in the document. Embedded parser offsets are relative to this byte.
         offset: usize,
@@ -114,6 +118,12 @@ impl fmt::Display for ReadError {
             Self::UnknownPrefix { name, offset } => {
                 write!(f, "undeclared prefix {name:?} at byte {offset}")
             }
+            Self::AxiomOperandLimit { limit, offset } => {
+                write!(
+                    f,
+                    "axiom starting at byte {offset} exceeds {limit} operands"
+                )
+            }
             Self::ClassExpression { offset, error } => {
                 write!(
                     f,
@@ -146,6 +156,7 @@ enum Stage {
         entity: Entity,
         next: Option<FrameList>,
     },
+    Miscellaneous,
     Done,
 }
 
@@ -218,6 +229,22 @@ impl ClassClause {
     }
 }
 
+enum WholeClassAxiom {
+    DisjointUnion(Iri<String>),
+    EquivalentClasses,
+    DisjointClasses,
+}
+
+impl WholeClassAxiom {
+    fn spelling(&self) -> &'static str {
+        match self {
+            Self::DisjointUnion(_) => "DisjointUnionOf:",
+            Self::EquivalentClasses => "EquivalentClasses:",
+            Self::DisjointClasses => "DisjointClasses:",
+        }
+    }
+}
+
 type PropertyResolver = dyn FnMut(&Iri<String>, NameRole) -> bool + Send;
 
 struct ClassExpressions {
@@ -240,10 +267,12 @@ pub struct ManchesterReader<R> {
     stage: Stage,
     stopped: bool,
     class_expressions: Option<ClassExpressions>,
+    axiom_operand_limit: NonZeroUsize,
 }
 
 impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     pub const READ_AHEAD_BYTES: usize = 8192;
+    pub const DEFAULT_AXIOM_OPERAND_LIMIT: usize = 256;
 
     pub fn new(source: R, limits: DocumentLimits) -> Self {
         Self {
@@ -254,6 +283,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             stage: Stage::Prefixes,
             stopped: false,
             class_expressions: None,
+            axiom_operand_limit: NonZeroUsize::new(Self::DEFAULT_AXIOM_OPERAND_LIMIT).unwrap(),
         }
     }
 
@@ -272,6 +302,14 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             blank_scope,
             resolve_property: Box::new(resolve_property),
         });
+        self
+    }
+
+    /// Set the maximum number of operands collected for one whole-list axiom.
+    ///
+    /// This does not limit clauses that emit a separate axiom for each item.
+    pub fn with_axiom_operand_limit(mut self, limit: NonZeroUsize) -> Self {
+        self.axiom_operand_limit = limit;
         self
     }
 
@@ -324,19 +362,49 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 let token = self.required("import IRI").await?;
                 Ok(DocumentEvent::Import(self.resolve_iri(token)?))
             }
-            (word, Stage::Imports | Stage::OntologyAnnotations { .. } | Stage::Frame { .. })
-                if let Some(kind) = entity_kind(word) =>
+            ("DisjointUnionOf:", Stage::Frame { entity, .. })
+                if entity.kind() == EntityKind::Class =>
             {
-                self.declaration(kind).await
+                self.whole_class_axiom(WholeClassAxiom::DisjointUnion(entity.iri().clone()), offset)
+                    .await
             }
+            (
+                "EquivalentClasses:",
+                Stage::Imports
+                | Stage::OntologyAnnotations { .. }
+                | Stage::Frame { .. }
+                | Stage::Miscellaneous,
+            ) => {
+                self.whole_class_axiom(WholeClassAxiom::EquivalentClasses, offset)
+                    .await
+            }
+            (
+                "DisjointClasses:",
+                Stage::Imports
+                | Stage::OntologyAnnotations { .. }
+                | Stage::Frame { .. }
+                | Stage::Miscellaneous,
+            ) => {
+                self.whole_class_axiom(WholeClassAxiom::DisjointClasses, offset)
+                    .await
+            }
+            (
+                word,
+                Stage::Imports
+                | Stage::OntologyAnnotations { .. }
+                | Stage::Frame { .. }
+                | Stage::Miscellaneous,
+            ) if let Some(kind) = entity_kind(word) => self.declaration(kind).await,
             ("Annotations:", Stage::Imports | Stage::OntologyAnnotations { .. }) => {
                 self.ontology_annotation().await
             }
-            (word, Stage::Imports | Stage::OntologyAnnotations { .. } | Stage::Frame { .. })
-                if miscellaneous(word) =>
-            {
-                Err(ReadError::Unsupported { keyword, offset })
-            }
+            (
+                word,
+                Stage::Imports
+                | Stage::OntologyAnnotations { .. }
+                | Stage::Frame { .. }
+                | Stage::Miscellaneous,
+            ) if miscellaneous(word) => Err(ReadError::Unsupported { keyword, offset }),
             (word, Stage::Frame { entity, .. })
                 if let Some(list) = FrameList::parse(entity.kind(), word) =>
             {
@@ -379,35 +447,93 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         list: FrameList,
         entity: Entity,
     ) -> Result<DocumentEvent, ReadError> {
-        if let FrameList::Class(clause) = list
-            && self.class_expressions.is_some()
-        {
-            let (axiom, boundary) = self
-                .complex_class_clause(clause, entity.iri().clone())
-                .await?;
-            let next = self
-                .list_continues(boundary, Some(entity.kind()))?
-                .then_some(list);
-            self.stage = Stage::Frame { entity, next };
-            return Ok(DocumentEvent::Axiom(Box::new(axiom)));
-        }
         let subject = entity.iri().clone();
-        let axiom = match list {
-            FrameList::Class(clause) => self.class_clause(clause, subject).await?,
+        let kind = Some(entity.kind());
+        let (axiom, boundary) = match list {
+            FrameList::Class(clause) => {
+                let (object, boundary) = self.class_operand(clause.spelling(), kind).await?;
+                (
+                    clause.axiom(ClassExpression::named(subject), object),
+                    boundary,
+                )
+            }
             FrameList::Annotations => {
                 let (property, value) = self.annotation_item().await?;
-                Axiom::annotation_assertion(property, AnnotationSubject::Iri(subject), value)
+                let axiom =
+                    Axiom::annotation_assertion(property, AnnotationSubject::Iri(subject), value);
+                (axiom, self.lexer.next().await?)
             }
             FrameList::AnnotationProperty(clause) => {
-                self.annotation_property_clause(clause, subject).await?
+                let axiom = self.annotation_property_clause(clause, subject).await?;
+                (axiom, self.lexer.next().await?)
             }
         };
-        let boundary = self.lexer.next().await?;
-        if let FrameList::Class(clause) = list
-            && let Some(Token {
-                kind: Kind::Word(word),
+        let next = self.list_continues(boundary, kind)?.then_some(list);
+        self.stage = Stage::Frame { entity, next };
+        Ok(DocumentEvent::Axiom(Box::new(axiom)))
+    }
+
+    async fn whole_class_axiom(
+        &mut self,
+        form: WholeClassAxiom,
+        offset: usize,
+    ) -> Result<DocumentEvent, ReadError> {
+        let frame = matches!(&form, WholeClassAxiom::DisjointUnion(_)).then_some(EntityKind::Class);
+        let limit = self.axiom_operand_limit.get();
+        let mut operands = Vec::new();
+        loop {
+            if operands.len() == limit {
+                return Err(ReadError::AxiomOperandLimit { limit, offset });
+            }
+            let (operand, boundary) = self.class_operand(form.spelling(), frame).await?;
+            operands.push(operand);
+            if !self.list_continues(boundary, frame)? {
+                break;
+            }
+        }
+        if operands.len() < 2 {
+            return Err(ReadError::Syntax {
+                expected: "at least two class operands",
                 offset,
-            }) = &boundary
+            });
+        }
+        let axiom = match form {
+            WholeClassAxiom::DisjointUnion(class) => Axiom::disjoint_union(class, operands),
+            WholeClassAxiom::EquivalentClasses => Axiom::equivalent_classes(operands),
+            WholeClassAxiom::DisjointClasses => Axiom::disjoint_classes(operands),
+        }
+        .expect("a checked whole-class list contains at least two source operands");
+        // A miscellaneous axiom ends the previous frame. A disjoint union is
+        // a class-frame clause, so later clauses keep the same subject.
+        if frame.is_none() {
+            self.stage = Stage::Miscellaneous;
+        }
+        Ok(DocumentEvent::Axiom(Box::new(axiom)))
+    }
+
+    async fn class_operand(
+        &mut self,
+        keyword: &'static str,
+        frame: Option<EntityKind>,
+    ) -> Result<(ClassExpression, Option<Token>), ReadError> {
+        if self.class_expressions.is_some() {
+            return self.complex_class_operand(keyword, frame).await;
+        }
+        let token = self.required("named class operand").await?;
+        if matches!(&token.kind, Kind::OpenGroup | Kind::OpenEnumeration)
+            || matches!(&token.kind, Kind::Word(word) if matches!(word.as_str(), "not" | "inverse" | "Annotations:"))
+        {
+            return Err(ReadError::Unsupported {
+                keyword: keyword.to_owned(),
+                offset: token.offset,
+            });
+        }
+        let object = ClassExpression::named(self.resolve_iri(token)?);
+        let boundary = self.lexer.next().await?;
+        if let Some(Token {
+            kind: Kind::Word(word),
+            offset,
+        }) = &boundary
             && matches!(
                 word.as_str(),
                 "and"
@@ -425,41 +551,18 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             // A named IRI at the start of a complex expression does not
             // constitute a complete operand.
             return Err(ReadError::Unsupported {
-                keyword: clause.spelling().to_owned(),
+                keyword: keyword.to_owned(),
                 offset: *offset,
             });
         }
-        let next = self
-            .list_continues(boundary, Some(entity.kind()))?
-            .then_some(list);
-        self.stage = Stage::Frame { entity, next };
-        Ok(DocumentEvent::Axiom(Box::new(axiom)))
+        Ok((object, boundary))
     }
 
-    async fn class_clause(
+    async fn complex_class_operand(
         &mut self,
-        clause: ClassClause,
-        subject: Iri<String>,
-    ) -> Result<Axiom, ReadError> {
-        let token = self.required("named class operand").await?;
-        if matches!(&token.kind, Kind::OpenGroup | Kind::OpenEnumeration)
-            || matches!(&token.kind, Kind::Word(word) if matches!(word.as_str(), "not" | "inverse" | "Annotations:"))
-        {
-            return Err(ReadError::Unsupported {
-                keyword: clause.spelling().to_owned(),
-                offset: token.offset,
-            });
-        }
-        let subject = ClassExpression::named(subject);
-        let object = ClassExpression::named(self.resolve_iri(token)?);
-        Ok(clause.axiom(subject, object))
-    }
-
-    async fn complex_class_clause(
-        &mut self,
-        clause: ClassClause,
-        subject: Iri<String>,
-    ) -> Result<(Axiom, Option<Token>), ReadError> {
+        keyword: &'static str,
+        frame: Option<EntityKind>,
+    ) -> Result<(ClassExpression, Option<Token>), ReadError> {
         let context = self
             .class_expressions
             .as_mut()
@@ -469,14 +572,14 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         let operand = self
             .lexer
             .class_operand(limits.input_bytes.get(), |word| {
-                ontology_body(word) || frame_clause(EntityKind::Class, word)
+                ontology_body(word) || frame.is_some_and(|kind| frame_clause(kind, word))
             })
             .await?;
         if !operand.has_operand
             && matches!(&operand.boundary, Some(Token { kind: Kind::Word(word), .. }) if word == "Annotations:")
         {
             return Err(ReadError::Unsupported {
-                keyword: clause.spelling().to_owned(),
+                keyword: keyword.to_owned(),
                 offset: operand.offset,
             });
         }
@@ -509,10 +612,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             offset: operand.offset,
             error,
         })?;
-        Ok((
-            clause.axiom(ClassExpression::named(subject), object),
-            operand.boundary,
-        ))
+        Ok((object, operand.boundary))
     }
 
     async fn annotation_property_clause(
@@ -694,6 +794,7 @@ impl Stage {
             Self::Imports => "Import:, Annotations:, ontology frame, or end of document",
             Self::OntologyAnnotations { .. } => "Annotations:, ontology frame, or end of document",
             Self::Frame { .. } => "frame clause, ontology frame, or end of document",
+            Self::Miscellaneous => "ontology frame, miscellaneous axiom, or end of document",
             Self::Done => "end of document",
         }
     }

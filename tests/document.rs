@@ -73,7 +73,7 @@ async fn accepts_anonymous_and_named_identities_and_reports_frame_boundary() {
         assert_eq!(reader.next_event().await.unwrap(), Some(DocumentEvent::End));
     }
     let mut reader = ManchesterReader::new(
-        b"Ontology: EquivalentClasses: <urn:C>, <urn:D>".as_slice(),
+        b"Ontology: SameIndividual: <urn:C>, <urn:D>".as_slice(),
         limits(64, 0),
     );
     assert_eq!(
@@ -307,12 +307,9 @@ async fn yields_a_frame_declaration_before_its_following_clause_arrives() {
         })
         .await;
     }
-    writer
-        .write_all(b" DisjointUnionOf: <urn:Thing>, <urn:Other>")
-        .await
-        .unwrap();
+    writer.write_all(b" HasKey: <urn:key>").await.unwrap();
     assert!(
-        matches!(reader.next_event().await, Err(ReadError::Unsupported { keyword, .. }) if keyword == "DisjointUnionOf:")
+        matches!(reader.next_event().await, Err(ReadError::Unsupported { keyword, .. }) if keyword == "HasKey:")
     );
     assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
 }
@@ -974,4 +971,155 @@ async fn refuses_malformed_complex_operands_and_exposes_the_exact_source_span() 
         assert!(reader.next_event().await.is_err(), "{tail}");
         assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
     }
+}
+
+#[tokio::test]
+async fn maps_whole_class_lists_to_single_ordered_document_events() {
+    use owl_structural_model::{Axiom, ClassExpression, Entity};
+
+    let input = b"Ontology: Class: <urn:C> DisjointUnionOf: <urn:A>, <urn:B>, <urn:D>
+        SubClassOf: <urn:Parent> EquivalentClasses: <urn:E>, <urn:F>, <urn:G>
+        DisjointClasses: <urn:H>, <urn:I> Class: <urn:J>";
+    let mut reader = ManchesterReader::new(input.as_slice(), limits(64, 0));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Ontology(_)))
+    ));
+    let class = |name| ClassExpression::named(iri(name));
+    for expected in [
+        Axiom::declaration(Entity::class(iri("urn:C"))),
+        Axiom::disjoint_union(
+            iri("urn:C"),
+            vec![class("urn:A"), class("urn:B"), class("urn:D")],
+        )
+        .unwrap(),
+        Axiom::sub_class_of(class("urn:C"), class("urn:Parent")),
+        Axiom::equivalent_classes(vec![class("urn:E"), class("urn:F"), class("urn:G")]).unwrap(),
+        Axiom::disjoint_classes(vec![class("urn:H"), class("urn:I")]).unwrap(),
+        Axiom::declaration(Entity::class(iri("urn:J"))),
+    ] {
+        assert_eq!(
+            reader.next_event().await.unwrap(),
+            Some(DocumentEvent::Axiom(Box::new(expected)))
+        );
+    }
+    assert_eq!(reader.next_event().await.unwrap(), Some(DocumentEvent::End));
+}
+
+#[tokio::test]
+async fn whole_class_lists_support_complex_operands_and_wait_for_the_complete_axiom() {
+    use owl_structural_model::{Axiom, ClassExpression, Entity};
+
+    let (mut writer, source) = duplex(256);
+    writer
+        .write_all(b"Ontology: Class: <urn:C> DisjointUnionOf: (<urn:A> or <urn:B>),")
+        .await
+        .unwrap();
+    let mut reader = ManchesterReader::new(source, limits(64, 0)).with_class_expressions(
+        class_limits(128, 4),
+        None,
+        property_role,
+    );
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Ontology(_)))
+    ));
+    assert_eq!(
+        reader.next_event().await.unwrap(),
+        Some(DocumentEvent::Axiom(Box::new(Axiom::declaration(
+            Entity::class(iri("urn:C"))
+        ))))
+    );
+    let mut event = std::pin::pin!(reader.next_event());
+    poll_fn(|cx| {
+        assert!(event.as_mut().poll(cx).is_pending());
+        Poll::Ready(())
+    })
+    .await;
+    writer
+        .write_all(b" not <urn:D> Class: <urn:E>")
+        .await
+        .unwrap();
+    let class = |name| ClassExpression::named(iri(name));
+    let expected = Axiom::disjoint_union(
+        iri("urn:C"),
+        vec![
+            ClassExpression::object_union_of(vec![class("urn:A"), class("urn:B")]).unwrap(),
+            ClassExpression::object_complement_of(class("urn:D")),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        event.await.unwrap(),
+        Some(DocumentEvent::Axiom(Box::new(expected)))
+    );
+}
+
+#[tokio::test]
+async fn whole_class_lists_check_arity_budget_annotations_and_frame_boundaries() {
+    for input in [
+        "Ontology: DisjointClasses: <urn:A>",
+        "Ontology: EquivalentClasses: <urn:A>,",
+        "Ontology: Class: <urn:C> DisjointUnionOf: <urn:A>",
+    ] {
+        let mut reader = ManchesterReader::new(input.as_bytes(), limits(64, 0));
+        assert!(matches!(
+            reader.next_event().await,
+            Ok(Some(DocumentEvent::Ontology(_)))
+        ));
+        if input.starts_with("Ontology: Class:") {
+            assert!(matches!(
+                reader.next_event().await,
+                Ok(Some(DocumentEvent::Axiom(_)))
+            ));
+        }
+        assert!(
+            matches!(reader.next_event().await, Err(ReadError::Syntax { .. })),
+            "{input}"
+        );
+        assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+    }
+
+    let input = b"Ontology: Class: <urn:C> DisjointUnionOf: <urn:A>, <urn:B>, <urn:D>";
+    let mut reader = ManchesterReader::new(input.as_slice(), limits(64, 0))
+        .with_axiom_operand_limit(NonZeroUsize::new(2).unwrap());
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Ontology(_)))
+    ));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Axiom(_)))
+    ));
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadError::AxiomOperandLimit { limit: 2, .. })
+    ));
+    assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+
+    let input = br#"Ontology: EquivalentClasses: Annotations: rdfs:label "a" <urn:A>, <urn:B>"#;
+    let mut reader = ManchesterReader::new(input.as_slice(), limits(64, 0));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Ontology(_)))
+    ));
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadError::Unsupported { .. })
+    ));
+
+    let input = b"Ontology: Class: <urn:C> DisjointClasses: <urn:A>, <urn:B> SubClassOf: <urn:D>";
+    let mut reader = ManchesterReader::new(input.as_slice(), limits(64, 0));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Ontology(_)))
+    ));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Axiom(_)))
+    ));
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadError::Syntax { .. })
+    ));
 }
