@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, fmt, io, num::NonZeroUsize};
 
 use iri_rfc3987::Iri;
-use owl_structural_model::{Axiom, ClassExpression, Entity, EntityKind, OntologyId};
+use owl_structural_model::{Annotation, Axiom, ClassExpression, Entity, EntityKind, OntologyId};
 use rdf_winnow::pn::is_pn_chars_base;
 use tokio::io::AsyncRead;
 
@@ -10,6 +10,7 @@ use crate::{
     valid_name, valid_short,
 };
 
+mod annotation;
 mod lexer;
 use lexer::{Kind, Lexer, Token};
 
@@ -34,6 +35,7 @@ pub enum DocumentEvent {
     },
     Ontology(OntologyId),
     Import(Iri<String>),
+    OntologyAnnotation(Box<Annotation>),
     Axiom(Box<Axiom>),
     End,
 }
@@ -122,6 +124,9 @@ impl std::error::Error for ReadError {
 enum Stage {
     Prefixes,
     Imports,
+    OntologyAnnotations {
+        next: bool,
+    },
     Frame {
         entity: Entity,
         next: Option<ClassClause>,
@@ -155,12 +160,12 @@ impl ClassClause {
     }
 }
 
-/// Tokio pull reader for Manchester headers and supported named frame clauses.
+/// Tokio pull reader for Manchester headers, annotations and supported frame clauses.
 ///
 /// The reader uses fixed read-ahead and bounded token and prefix storage. It
-/// leaves import resolution to the caller and returns a typed error at an
-/// ontology annotation or unsupported frame clause. An in-flight call that
-/// is dropped may have consumed input, so later calls refuse to resume.
+/// leaves import resolution to the caller. Nested and anonymous ontology
+/// annotations and unsupported frame clauses produce typed errors. Dropping
+/// an in-flight call can consume input, so later calls refuse to resume.
 pub struct ManchesterReader<R> {
     lexer: Lexer<R>,
     limits: DocumentLimits,
@@ -198,6 +203,9 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     }
 
     async fn event(&mut self) -> Result<DocumentEvent, ReadError> {
+        if let Stage::OntologyAnnotations { next: true } = self.stage {
+            return self.ontology_annotation().await;
+        }
         if let Stage::Frame {
             entity,
             next: Some(clause),
@@ -230,11 +238,17 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 let token = self.required("import IRI").await?;
                 Ok(DocumentEvent::Import(self.resolve_iri(token)?))
             }
-            (word, Stage::Imports | Stage::Frame { .. }) if let Some(kind) = entity_kind(word) => {
+            (word, Stage::Imports | Stage::OntologyAnnotations { .. } | Stage::Frame { .. })
+                if let Some(kind) = entity_kind(word) =>
+            {
                 self.declaration(kind).await
             }
-            ("Annotations:", Stage::Imports) => Err(ReadError::Unsupported { keyword, offset }),
-            (word, Stage::Imports | Stage::Frame { .. }) if miscellaneous(word) => {
+            ("Annotations:", Stage::Imports | Stage::OntologyAnnotations { .. }) => {
+                self.ontology_annotation().await
+            }
+            (word, Stage::Imports | Stage::OntologyAnnotations { .. } | Stage::Frame { .. })
+                if miscellaneous(word) =>
+            {
                 Err(ReadError::Unsupported { keyword, offset })
             }
             (word, Stage::Frame { entity, .. })
@@ -256,12 +270,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     async fn declaration(&mut self, kind: EntityKind) -> Result<DocumentEvent, ReadError> {
         let token = self.required("entity IRI").await?;
         let iri = match (&token.kind, kind) {
-            (Kind::Word(word), EntityKind::Datatype)
-                if let Some(datatype) = datatype_keyword(word) =>
-            {
-                self.check_iri_limit(datatype.as_str().len(), token.offset)?;
-                self.full_iri(datatype.as_str().to_owned(), token.offset)?
-            }
+            (_, EntityKind::Datatype) => self.resolve_datatype(token)?,
             (Kind::Word(word), EntityKind::NamedIndividual)
                 if word.strip_prefix("_:").is_some_and(valid_local_name) =>
             {
@@ -431,6 +440,17 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         self.resolve_iri(token).map(Some)
     }
 
+    fn resolve_datatype(&self, token: Token) -> Result<Iri<String>, ReadError> {
+        if let Kind::Word(word) = &token.kind
+            && let Some(datatype) = datatype_keyword(word)
+        {
+            self.check_iri_limit(datatype.as_str().len(), token.offset)?;
+            self.full_iri(datatype.as_str().to_owned(), token.offset)
+        } else {
+            self.resolve_iri(token)
+        }
+    }
+
     fn resolve_iri(&self, token: Token) -> Result<Iri<String>, ReadError> {
         let offset = token.offset;
         match token.kind {
@@ -477,7 +497,8 @@ impl Stage {
     fn expected(&self) -> &'static str {
         match self {
             Self::Prefixes => "Prefix: or Ontology:",
-            Self::Imports => "Import:, ontology frame, or end of document",
+            Self::Imports => "Import:, Annotations:, ontology frame, or end of document",
+            Self::OntologyAnnotations { .. } => "Annotations:, ontology frame, or end of document",
             Self::Frame { .. } => "frame clause, ontology frame, or end of document",
             Self::Done => "end of document",
         }

@@ -12,12 +12,9 @@ impl<F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'_, F> {
         } else {
             let token = self.take()?;
             if let Kind::Word(word) = token.kind
-                && let Some((lexical, datatype)) = numeric_literal(word)
+                && let Some(literal) = numeric_literal(word)
             {
-                let iri = Iri::parse(datatype.as_str())
-                    .expect("built-in OWL datatype IRI is valid")
-                    .into();
-                OwlLiteral::typed(lexical, iri).expect("numeric datatype has no language facets")
+                literal
             } else {
                 return Err(ParseError::Syntax {
                     expected: "literal",
@@ -63,7 +60,7 @@ impl<F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'_, F> {
                     return Ok(output);
                 }
                 '\\' => match characters.next() {
-                    Some((_, escaped @ ('"' | '\\'))) => output.push(escaped),
+                    Some((_, escaped)) if is_quoted_escape(escaped) => output.push(escaped),
                     _ => {
                         return Err(ParseError::Syntax {
                             expected: "escaped quotation mark or backslash",
@@ -81,7 +78,19 @@ impl<F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'_, F> {
     }
 }
 
-fn numeric_literal(word: &str) -> Option<(&str, OwlDatatype)> {
+pub(crate) fn is_quoted_escape(ch: char) -> bool {
+    matches!(ch, '"' | '\\')
+}
+
+pub(crate) fn numeric_literal(word: &str) -> Option<OwlLiteral> {
+    let (lexical, datatype) = numeric_parts(word)?;
+    let iri = Iri::parse(datatype.as_str())
+        .expect("built-in OWL datatype IRI is valid")
+        .into();
+    Some(OwlLiteral::typed(lexical, iri).expect("numeric datatype has no language facets"))
+}
+
+fn numeric_parts(word: &str) -> Option<(&str, OwlDatatype)> {
     if let Some(lexical) = word.strip_suffix(['f', 'F']) {
         let unsigned = without_sign(lexical);
         let mantissa = if let Some((mantissa, exponent)) = unsigned.split_once(['e', 'E']) {
