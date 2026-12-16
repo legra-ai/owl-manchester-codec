@@ -2357,3 +2357,103 @@ async fn resolves_anonymous_individual_relation_operands_in_document_scope() {
     }
     assert_eq!(reader.next_event().await.unwrap(), Some(DocumentEvent::End));
 }
+
+#[tokio::test]
+async fn anonymous_frame_emits_axioms_without_a_declaration() {
+    use owl_structural_model::{
+        AnnotationSubject, AnnotationValue, Axiom, BlankNodeId, ClassExpression, Individual,
+        ObjectPropertyExpression,
+    };
+    let input = b"Ontology:
+        Individual: _:empty
+        Individual: _:b
+        Annotations: rdfs:seeAlso _:b
+        Types: <urn:C>
+        Facts: <urn:p> _:b
+        SameAs: <urn:i>
+        DifferentFrom: _:c";
+    let scope = iri("urn:document");
+    let mut reader =
+        ManchesterReader::new(input.as_slice(), limits(128, 0)).with_blank_scope(scope.clone());
+    let blank = BlankNodeId::try_new(scope.clone(), "b".to_owned()).unwrap();
+    let subject = Individual::anonymous(blank.clone());
+    assert!(matches!(
+        reader.next_event().await.unwrap(),
+        Some(DocumentEvent::Ontology(_))
+    ));
+    for axiom in [
+        Axiom::annotation_assertion(
+            iri("http://www.w3.org/2000/01/rdf-schema#seeAlso"),
+            AnnotationSubject::AnonymousIndividual(blank.clone()),
+            AnnotationValue::AnonymousIndividual(blank),
+        ),
+        Axiom::class_assertion(ClassExpression::named(iri("urn:C")), subject.clone()),
+        Axiom::object_property_assertion(
+            ObjectPropertyExpression::named(iri("urn:p")),
+            subject.clone(),
+            subject.clone(),
+        ),
+        Axiom::same_individual(vec![subject.clone(), Individual::named(iri("urn:i"))]).unwrap(),
+        Axiom::different_individuals(vec![
+            subject,
+            Individual::anonymous(BlankNodeId::try_new(scope, "c".to_owned()).unwrap()),
+        ])
+        .unwrap(),
+    ] {
+        assert_eq!(
+            reader.next_event().await.unwrap(),
+            Some(DocumentEvent::Axiom(Box::new(axiom)))
+        );
+    }
+    assert_eq!(reader.next_event().await.unwrap(), Some(DocumentEvent::End));
+}
+
+#[tokio::test]
+async fn anonymous_frame_streams_first_type_with_next_type_withheld() {
+    use std::io::ErrorKind;
+
+    let (mut source, input) = duplex(256);
+    source
+        .write_all(b"Ontology: Individual: _:b Types: <urn:C>,")
+        .await
+        .unwrap();
+    let mut reader =
+        ManchesterReader::new(input, limits(128, 0)).with_blank_scope(iri("urn:document"));
+    assert!(matches!(
+        reader.next_event().await.unwrap(),
+        Some(DocumentEvent::Ontology(_))
+    ));
+    {
+        let mut pending = std::pin::pin!(reader.next_event());
+        poll_fn(|cx| {
+            let Poll::Ready(result) = pending.as_mut().poll(cx) else {
+                panic!("first anonymous frame axiom waited for the next type");
+            };
+            assert!(matches!(result.unwrap(), Some(DocumentEvent::Axiom(axiom))
+                if matches!(axiom.as_ref(), owl_structural_model::Axiom::ClassAssertion { .. })));
+            Poll::Ready(())
+        })
+        .await;
+    }
+    drop(reader);
+    assert_eq!(
+        source.write_all(b"<urn:D>").await.unwrap_err().kind(),
+        ErrorKind::BrokenPipe
+    );
+}
+
+#[tokio::test]
+async fn empty_anonymous_frame_cannot_reopen_ontology_imports() {
+    let input = b"Ontology: Individual: _:empty Import: <urn:late>";
+    let mut reader = ManchesterReader::new(input.as_slice(), limits(128, 0))
+        .with_blank_scope(iri("urn:document"));
+    assert!(matches!(
+        reader.next_event().await.unwrap(),
+        Some(DocumentEvent::Ontology(_))
+    ));
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadError::Syntax { .. })
+    ));
+    assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+}

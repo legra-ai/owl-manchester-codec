@@ -1,4 +1,3 @@
-use iri_rfc3987::Iri;
 use owl_structural_model::{Axiom, BlankNodeId, EntityKind, Individual, ObjectPropertyExpression};
 use tokio::io::AsyncRead;
 
@@ -34,20 +33,17 @@ impl IndividualRelation {
 impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     pub(super) async fn individual_type(
         &mut self,
-        subject: Iri<String>,
+        subject: Individual,
     ) -> Result<(Axiom, Option<Token>), ReadError> {
         let (class, boundary) = self
             .class_operand("Types:", Some(EntityKind::NamedIndividual))
             .await?;
-        Ok((
-            Axiom::class_assertion(class, Individual::named(subject)),
-            boundary,
-        ))
+        Ok((Axiom::class_assertion(class, subject), boundary))
     }
 
     pub(super) async fn individual_fact(
         &mut self,
-        subject: Iri<String>,
+        subject: Individual,
     ) -> Result<(Axiom, Option<Token>), ReadError> {
         let token = self.required("fact property IRI").await?;
         let (annotations, token) = self
@@ -64,7 +60,6 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         let value = self
             .individual_or_literal(token, "anonymous fact individual")
             .await?;
-        let subject = Individual::named(subject);
         let axiom = match value {
             IndividualOrLiteral::Individual(target) => {
                 let property = ObjectPropertyExpression::named(property);
@@ -91,14 +86,11 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     pub(super) async fn individual_relation(
         &mut self,
         relation: IndividualRelation,
-        subject: Iri<String>,
+        subject: Individual,
     ) -> Result<(Axiom, Option<Token>), ReadError> {
         let operand = self.individual_operand().await?;
         let boundary = self.lexer.next().await?;
-        Ok((
-            relation.axiom(vec![Individual::named(subject), operand]),
-            boundary,
-        ))
+        Ok((relation.axiom(vec![subject, operand]), boundary))
     }
 
     pub(super) async fn whole_individual_relation(

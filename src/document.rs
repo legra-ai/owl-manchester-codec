@@ -2,7 +2,8 @@ use std::{collections::BTreeMap, fmt, io, num::NonZeroUsize};
 
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    Annotation, AnnotationSubject, Axiom, ClassExpression, Entity, EntityKind, OntologyId,
+    Annotation, AnnotationSubject, Axiom, BlankNodeId, ClassExpression, Entity, EntityKind,
+    Individual, OntologyId,
 };
 use rdf_winnow::pn::is_pn_chars_base;
 use tokio::io::AsyncRead;
@@ -10,7 +11,7 @@ use tokio::io::AsyncRead;
 use crate::{
     Limits, Name, NameRole, ParseError, data_range::datatype_keyword, frame_keyword,
     parse_class_expression, parse_class_expression_with_scope, reserved, standard_prefix,
-    valid_local_name, valid_name, valid_short,
+    valid_name, valid_short,
 };
 
 mod annotation;
@@ -180,12 +181,49 @@ enum Stage {
         next: bool,
     },
     Frame {
-        entity: Entity,
+        subject: FrameSubject,
         next: Option<FrameList>,
         datatype_defined: bool,
     },
     Miscellaneous,
     Done,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum FrameSubject {
+    Named(Entity),
+    Anonymous(BlankNodeId),
+}
+
+impl FrameSubject {
+    fn kind(&self) -> EntityKind {
+        match self {
+            Self::Named(entity) => entity.kind(),
+            // Both forms use the individual-frame clause grammar.
+            Self::Anonymous(_) => EntityKind::NamedIndividual,
+        }
+    }
+
+    fn entity(&self) -> &Entity {
+        match self {
+            Self::Named(entity) => entity,
+            Self::Anonymous(_) => unreachable!("a non-individual frame has a named entity"),
+        }
+    }
+
+    fn individual(&self) -> Individual {
+        match self {
+            Self::Named(entity) => Individual::named(entity.iri().clone()),
+            Self::Anonymous(blank) => Individual::anonymous(blank.clone()),
+        }
+    }
+
+    fn annotation_subject(&self) -> AnnotationSubject {
+        match self {
+            Self::Named(entity) => AnnotationSubject::Iri(entity.iri().clone()),
+            Self::Anonymous(blank) => AnnotationSubject::AnonymousIndividual(blank.clone()),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -410,35 +448,58 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     }
 
     async fn event(&mut self) -> Result<DocumentEvent, ReadError> {
-        if let Stage::OntologyAnnotations { next: true } = self.stage {
-            return self.ontology_annotation().await;
-        }
-        if let Stage::Frame {
-            entity,
-            next: Some(clause),
-            ..
-        } = &self.stage
-        {
-            return self.frame_item(*clause, entity.clone()).await;
-        }
-        let token = match self.lookahead.take() {
-            Some(token) => Some(token),
-            None => self.lexer.next().await?,
-        };
-        let Some(Token {
-            kind: Kind::Word(keyword),
-            offset,
-        }) = token
-        else {
-            if token.is_none() && self.stage != Stage::Prefixes {
-                self.stage = Stage::Done;
-                return Ok(DocumentEvent::End);
+        loop {
+            if let Stage::OntologyAnnotations { next: true } = self.stage {
+                return self.ontology_annotation().await;
             }
-            return Err(ReadError::Syntax {
-                expected: self.stage.expected(),
-                offset: token.map_or_else(|| self.lexer.offset(), |token| token.offset),
-            });
-        };
+            if let Stage::Frame {
+                subject,
+                next: Some(clause),
+                ..
+            } = &self.stage
+            {
+                return self.frame_item(*clause, subject.clone()).await;
+            }
+            let token = match self.lookahead.take() {
+                Some(token) => Some(token),
+                None => self.lexer.next().await?,
+            };
+            let Some(Token {
+                kind: Kind::Word(keyword),
+                offset,
+            }) = token
+            else {
+                if token.is_none() && self.stage != Stage::Prefixes {
+                    self.stage = Stage::Done;
+                    return Ok(DocumentEvent::End);
+                }
+                return Err(ReadError::Syntax {
+                    expected: self.stage.expected(),
+                    offset: token.map_or_else(|| self.lexer.offset(), |token| token.offset),
+                });
+            };
+            if matches!(
+                self.stage,
+                Stage::Imports
+                    | Stage::OntologyAnnotations { .. }
+                    | Stage::Frame { .. }
+                    | Stage::Miscellaneous
+            ) && let Some(kind) = entity_kind(&keyword)
+            {
+                if let Some(event) = self.frame_start(kind).await? {
+                    return Ok(event);
+                }
+                continue;
+            }
+            return self.dispatch_event(keyword, offset).await;
+        }
+    }
+
+    async fn dispatch_event(
+        &mut self,
+        keyword: String,
+        offset: usize,
+    ) -> Result<DocumentEvent, ReadError> {
         match (keyword.as_str(), &self.stage) {
             ("Prefix:", Stage::Prefixes) => self.prefix().await,
             ("Ontology:", Stage::Prefixes) => self.ontology().await,
@@ -446,35 +507,40 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 let token = self.required("import IRI").await?;
                 Ok(DocumentEvent::Import(self.resolve_iri(token)?))
             }
-            ("SubPropertyChain:", Stage::Frame { entity, .. })
-                if entity.kind() == EntityKind::ObjectProperty =>
+            ("SubPropertyChain:", Stage::Frame { subject, .. })
+                if subject.kind() == EntityKind::ObjectProperty =>
             {
-                self.property_chain(entity.iri().clone(), offset).await
+                self.property_chain(subject.entity().iri().clone(), offset)
+                    .await
             }
             (
                 "EquivalentTo:",
                 Stage::Frame {
-                    entity,
+                    subject,
                     datatype_defined,
                     ..
                 },
-            ) if entity.kind() == EntityKind::Datatype => {
+            ) if subject.kind() == EntityKind::Datatype => {
                 if *datatype_defined {
                     return Err(ReadError::Syntax {
                         expected: "at most one EquivalentTo: clause per datatype frame",
                         offset,
                     });
                 }
-                self.datatype_definition(entity.iri().clone()).await
-            }
-            ("HasKey:", Stage::Frame { entity, .. }) if entity.kind() == EntityKind::Class => {
-                self.has_key(entity.iri().clone(), offset).await
-            }
-            ("DisjointUnionOf:", Stage::Frame { entity, .. })
-                if entity.kind() == EntityKind::Class =>
-            {
-                self.whole_class_axiom(WholeClassAxiom::DisjointUnion(entity.iri().clone()), offset)
+                self.datatype_definition(subject.entity().iri().clone())
                     .await
+            }
+            ("HasKey:", Stage::Frame { subject, .. }) if subject.kind() == EntityKind::Class => {
+                self.has_key(subject.entity().iri().clone(), offset).await
+            }
+            ("DisjointUnionOf:", Stage::Frame { subject, .. })
+                if subject.kind() == EntityKind::Class =>
+            {
+                self.whole_class_axiom(
+                    WholeClassAxiom::DisjointUnion(subject.entity().iri().clone()),
+                    offset,
+                )
+                .await
             }
             (
                 "EquivalentClasses:",
@@ -496,13 +562,6 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 self.whole_class_axiom(WholeClassAxiom::DisjointClasses, offset)
                     .await
             }
-            (
-                word,
-                Stage::Imports
-                | Stage::OntologyAnnotations { .. }
-                | Stage::Frame { .. }
-                | Stage::Miscellaneous,
-            ) if let Some(kind) = entity_kind(word) => self.declaration(kind).await,
             ("Annotations:", Stage::Imports | Stage::OntologyAnnotations { .. }) => {
                 self.ontology_annotation().await
             }
@@ -522,12 +581,12 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 | Stage::Frame { .. }
                 | Stage::Miscellaneous,
             ) if miscellaneous(word) => Err(ReadError::Unsupported { keyword, offset }),
-            (word, Stage::Frame { entity, .. })
-                if let Some(list) = FrameList::parse(entity.kind(), word) =>
+            (word, Stage::Frame { subject, .. })
+                if let Some(list) = FrameList::parse(subject.kind(), word) =>
             {
-                self.frame_item(list, entity.clone()).await
+                self.frame_item(list, subject.clone()).await
             }
-            (word, Stage::Frame { entity, .. }) if frame_clause(entity.kind(), word) => {
+            (word, Stage::Frame { subject, .. }) if frame_clause(subject.kind(), word) => {
                 Err(ReadError::Unsupported { keyword, offset })
             }
             _ => Err(ReadError::Syntax {
@@ -537,65 +596,76 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         }
     }
 
-    async fn declaration(&mut self, kind: EntityKind) -> Result<DocumentEvent, ReadError> {
-        let token = self.required("entity IRI").await?;
-        let iri = match (&token.kind, kind) {
-            (_, EntityKind::Datatype) => self.resolve_datatype(token)?,
-            (Kind::Word(word), EntityKind::NamedIndividual)
-                if word.strip_prefix("_:").is_some_and(valid_local_name) =>
-            {
-                return Err(ReadError::Unsupported {
-                    keyword: "Individual:".to_owned(),
-                    offset: token.offset,
-                });
+    async fn frame_start(&mut self, kind: EntityKind) -> Result<Option<DocumentEvent>, ReadError> {
+        let token = self.required("frame subject").await?;
+        let subject = match kind {
+            EntityKind::NamedIndividual => match self.resolve_individual(token, "Individual:")? {
+                Individual::Named(iri) => FrameSubject::Named(Entity::new(kind, iri)),
+                Individual::Anonymous(blank) => FrameSubject::Anonymous(blank),
+            },
+            EntityKind::Datatype => {
+                FrameSubject::Named(Entity::new(kind, self.resolve_datatype(token)?))
             }
-            _ => self.resolve_iri(token)?,
+            _ => FrameSubject::Named(Entity::new(kind, self.resolve_iri(token)?)),
         };
-        let entity = Entity::new(kind, iri);
+        let declaration = match &subject {
+            FrameSubject::Named(entity) => Some(DocumentEvent::Axiom(Box::new(
+                Axiom::declaration(entity.clone()),
+            ))),
+            FrameSubject::Anonymous(_) => None,
+        };
         self.stage = Stage::Frame {
-            entity: entity.clone(),
+            subject,
             next: None,
             datatype_defined: false,
         };
-        Ok(DocumentEvent::Axiom(Box::new(Axiom::declaration(entity))))
+        Ok(declaration)
     }
 
     async fn frame_item(
         &mut self,
         list: FrameList,
-        entity: Entity,
+        subject: FrameSubject,
     ) -> Result<DocumentEvent, ReadError> {
-        let subject = entity.iri().clone();
-        let kind = Some(entity.kind());
+        let kind = Some(subject.kind());
         let (axiom, boundary) = match list {
             FrameList::Class(clause) => {
                 let (object, boundary) = self.class_operand(clause.spelling(), kind).await?;
                 (
-                    clause.axiom(ClassExpression::named(subject), object),
+                    clause.axiom(
+                        ClassExpression::named(subject.entity().iri().clone()),
+                        object,
+                    ),
                     boundary,
                 )
             }
             FrameList::PropertyDescription(clause) => {
-                self.property_description(clause, subject).await?
+                self.property_description(clause, subject.entity().iri().clone())
+                    .await?
             }
             FrameList::PropertyRelation(relation) => {
-                let axiom = self.property_relation(relation, &entity).await?;
+                let axiom = self.property_relation(relation, subject.entity()).await?;
                 (axiom, self.lexer.next().await?)
             }
-            FrameList::PropertyCharacteristic => self.property_characteristic(&entity).await?,
-            FrameList::IndividualType => self.individual_type(subject).await?,
-            FrameList::IndividualFact => self.individual_fact(subject).await?,
+            FrameList::PropertyCharacteristic => {
+                self.property_characteristic(subject.entity()).await?
+            }
+            FrameList::IndividualType => self.individual_type(subject.individual()).await?,
+            FrameList::IndividualFact => self.individual_fact(subject.individual()).await?,
             FrameList::IndividualRelation(relation) => {
-                self.individual_relation(relation, subject).await?
+                self.individual_relation(relation, subject.individual())
+                    .await?
             }
             FrameList::Annotations => {
                 let (property, value) = self.annotation_item().await?;
                 let axiom =
-                    Axiom::annotation_assertion(property, AnnotationSubject::Iri(subject), value);
+                    Axiom::annotation_assertion(property, subject.annotation_subject(), value);
                 (axiom, self.lexer.next().await?)
             }
             FrameList::AnnotationProperty(clause) => {
-                let axiom = self.annotation_property_clause(clause, subject).await?;
+                let axiom = self
+                    .annotation_property_clause(clause, subject.entity().iri().clone())
+                    .await?;
                 (axiom, self.lexer.next().await?)
             }
         };
