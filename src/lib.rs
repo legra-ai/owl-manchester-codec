@@ -1,4 +1,4 @@
-//! Bounded OWL 2 Manchester editor codecs and an async ontology header reader.
+//! Bounded OWL 2 Manchester editor codecs and an async document reader.
 
 use std::{fmt, num::NonZeroUsize};
 

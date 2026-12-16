@@ -72,7 +72,10 @@ async fn accepts_anonymous_and_named_identities_and_reports_frame_boundary() {
         );
         assert_eq!(reader.next_event().await.unwrap(), Some(DocumentEvent::End));
     }
-    let mut reader = ManchesterReader::new(b"Ontology: Class: <urn:C>".as_slice(), limits(64, 0));
+    let mut reader = ManchesterReader::new(
+        b"Ontology: EquivalentClasses: <urn:C>, <urn:D>".as_slice(),
+        limits(64, 0),
+    );
     assert_eq!(
         reader.next_event().await.unwrap(),
         Some(DocumentEvent::Ontology(OntologyId::anonymous()))
@@ -227,4 +230,120 @@ async fn delivering_one_import_keeps_read_ahead_bounded_on_large_input() {
         Some(DocumentEvent::Import(iri("urn:next")))
     );
     assert!(bytes_read.get() <= ManchesterReader::<Metered<'_>>::READ_AHEAD_BYTES);
+}
+
+#[tokio::test]
+async fn streams_all_named_frame_kinds_as_structural_declarations() {
+    use owl_structural_model::{Axiom, Entity, EntityKind, OwlDatatype};
+
+    let text = b"Prefix: : <urn:example:> Ontology: Import: <urn:dependency>
+        Class: Person ObjectProperty: :knows DataProperty: :age
+        AnnotationProperty: rdfs:label Individual: <urn:pat> Datatype: integer
+        Datatype: :Code Class: Person";
+    let mut reader = ManchesterReader::new(text.as_slice(), limits(80, 1));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Prefix { .. }))
+    ));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Ontology(_)))
+    ));
+    assert_eq!(
+        reader.next_event().await.unwrap(),
+        Some(DocumentEvent::Import(iri("urn:dependency")))
+    );
+    for (kind, name) in [
+        (EntityKind::Class, "urn:example:Person"),
+        (EntityKind::ObjectProperty, "urn:example:knows"),
+        (EntityKind::DataProperty, "urn:example:age"),
+        (
+            EntityKind::AnnotationProperty,
+            "http://www.w3.org/2000/01/rdf-schema#label",
+        ),
+        (EntityKind::NamedIndividual, "urn:pat"),
+        (EntityKind::Datatype, OwlDatatype::Integer.as_str()),
+        (EntityKind::Datatype, "urn:example:Code"),
+        (EntityKind::Class, "urn:example:Person"),
+    ] {
+        assert_eq!(
+            reader.next_event().await.unwrap(),
+            Some(DocumentEvent::Axiom(Box::new(Axiom::declaration(
+                Entity::new(kind, iri(name))
+            ),)))
+        );
+    }
+    assert_eq!(reader.next_event().await.unwrap(), Some(DocumentEvent::End));
+    assert_eq!(reader.next_event().await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn yields_a_frame_declaration_before_its_following_clause_arrives() {
+    use owl_structural_model::{Axiom, Entity};
+
+    let (mut writer, input) = duplex(256);
+    writer
+        .write_all(b"Ontology: Class: <urn:Person>")
+        .await
+        .unwrap();
+    let mut reader = ManchesterReader::new(input, limits(64, 0));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Ontology(_)))
+    ));
+    {
+        let mut call = std::pin::pin!(reader.next_event());
+        poll_fn(|cx| {
+            let Poll::Ready(result) = call.as_mut().poll(cx) else {
+                panic!("reader waited for the next frame clause or EOF");
+            };
+            assert_eq!(
+                result.unwrap(),
+                Some(DocumentEvent::Axiom(Box::new(Axiom::declaration(
+                    Entity::class(iri("urn:Person"))
+                ),)))
+            );
+            Poll::Ready(())
+        })
+        .await;
+    }
+    writer.write_all(b" SubClassOf: <urn:Thing>").await.unwrap();
+    assert!(
+        matches!(reader.next_event().await, Err(ReadError::Unsupported { keyword, .. }) if keyword == "SubClassOf:")
+    );
+    assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+}
+
+#[tokio::test]
+async fn refuses_missing_frame_names_late_imports_and_anonymous_individuals() {
+    for input in [
+        "Ontology: Class:",
+        "Ontology: Class: integer",
+        "Ontology: Datatype: <relative>",
+        "Ontology: Class: Class: <urn:second>",
+        "Ontology: Class: <urn:C> Import: <urn:late>",
+        "Ontology: Datatype: <urn:d> SubClassOf: <urn:C>",
+    ] {
+        let mut reader = ManchesterReader::new(input.as_bytes(), limits(64, 0));
+        assert!(matches!(
+            reader.next_event().await,
+            Ok(Some(DocumentEvent::Ontology(_)))
+        ));
+        loop {
+            match reader.next_event().await {
+                Ok(Some(DocumentEvent::Axiom(_))) => {}
+                Err(ReadError::Syntax { .. }) => break,
+                result => panic!("{input}: unexpected event {result:?}"),
+            }
+        }
+        assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+    }
+    let mut reader = ManchesterReader::new(b"Ontology: Individual: _:b".as_slice(), limits(64, 0));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Ontology(_)))
+    ));
+    assert!(
+        matches!(reader.next_event().await, Err(ReadError::Unsupported { keyword, .. }) if keyword == "Individual:")
+    );
 }
