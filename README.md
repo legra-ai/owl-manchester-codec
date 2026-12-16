@@ -57,7 +57,11 @@ predefined OWL prefixes. Import events contain identifiers for the caller
 to resolve. After imports, the reader streams ontology annotations with IRI,
 quoted, language-tagged, typed and numeric values. It preserves literal
 lexical forms, expanding numeric shorthand to the corresponding XSD datatype.
-Nested annotations and anonymous annotation values remain unsupported.
+The [Manchester annotation target grammar](https://www.w3.org/TR/2012/NOTE-owl2-manchester-syntax-20121211/#Ontologies_and_Annotations)
+also allows anonymous individuals. Pass a caller-owned document scope with
+`with_blank_scope` or `with_class_expressions` to enable those values in
+ontology, named-frame and fact annotations. Nested annotations remain
+unsupported.
 
 The reader streams declaration axioms for each named class,
 datatype, object property, data property, annotation property and individual
@@ -85,7 +89,7 @@ expression configuration as class frames. Standalone `SameIndividual:` and
 `DifferentIndividuals:` collect one bounded list of at least two named
 individuals and emit a single axiom. `Facts:` streams positive and negative
 assertions with named individual or literal targets. It uses the existing token
-and expanded IRI limits. Each fact can carry a flat `Annotations:` list bounded by the configured axiom operand limit. Nested annotations and anonymous individuals remain unsupported.
+and expanded IRI limits. Each fact can carry a flat `Annotations:` list bounded by the configured axiom operand limit. Nested annotations and anonymous fact subjects and objects remain unsupported.
 
 Class-frame `SubClassOf:`, `EquivalentTo:` and `DisjointWith:` clauses
 stream one axiom per unannotated operand. By default the reader accepts

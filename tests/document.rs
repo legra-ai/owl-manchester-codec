@@ -2173,3 +2173,104 @@ async fn datatype_definition_refuses_unconfigured_complex_and_annotated_operands
         ));
     }
 }
+
+#[tokio::test]
+async fn preserves_scoped_anonymous_targets_across_annotation_positions() {
+    use owl_structural_model::{
+        Annotation, AnnotationSubject, AnnotationValue, Axiom, BlankNodeId,
+    };
+
+    let input = b"Ontology: Annotations: rdfs:seeAlso _:1.part\nClass: <urn:C> Annotations: rdfs:seeAlso _:1.part";
+    let property = iri("http://www.w3.org/2000/01/rdf-schema#seeAlso");
+    let mut observed = Vec::new();
+    for scope in ["urn:document:a", "urn:document:b"] {
+        let scope = iri(scope);
+        let expected = BlankNodeId::try_new(scope.clone(), "1.part".to_owned()).unwrap();
+        let mut reader = ManchesterReader::new(input.as_slice(), limits(128, 0))
+            .with_class_expressions(class_limits(128, 8), Some(scope), property_role);
+        reader.next_event().await.unwrap().unwrap();
+        let Some(DocumentEvent::OntologyAnnotation(annotation)) =
+            reader.next_event().await.unwrap()
+        else {
+            panic!("expected ontology annotation");
+        };
+        let value = AnnotationValue::AnonymousIndividual(expected);
+        assert_eq!(
+            *annotation,
+            Annotation::new(property.clone(), value.clone())
+        );
+        reader.next_event().await.unwrap().unwrap();
+        assert_eq!(
+            reader.next_event().await.unwrap(),
+            Some(DocumentEvent::Axiom(Box::new(Axiom::annotation_assertion(
+                property.clone(),
+                AnnotationSubject::Iri(iri("urn:C")),
+                value,
+            )))),
+        );
+        assert_eq!(reader.next_event().await.unwrap(), Some(DocumentEvent::End));
+        observed.push(annotation);
+    }
+    assert_ne!(observed[0], observed[1]);
+}
+
+#[tokio::test]
+async fn anonymous_annotation_targets_require_valid_bounded_identity() {
+    let no_scope = b"Ontology: Annotations: rdfs:seeAlso _:b";
+    let mut reader = ManchesterReader::new(no_scope.as_slice(), limits(64, 0));
+    reader.next_event().await.unwrap();
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadError::Unsupported { keyword, .. }) if keyword == "anonymous annotation value"
+    ));
+
+    let invalid = b"Ontology: Annotations: rdfs:seeAlso _:bad.";
+    let mut reader =
+        ManchesterReader::new(invalid.as_slice(), limits(64, 0)).with_blank_scope(iri("urn:scope"));
+    reader.next_event().await.unwrap();
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadError::Syntax {
+            expected: "anonymous individual label",
+            ..
+        })
+    ));
+
+    let mut reader = ManchesterReader::new(no_scope.as_slice(), limits(64, 0))
+        .with_blank_scope(iri(&format!("urn:{}", "x".repeat(64))));
+    reader.next_event().await.unwrap();
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadError::TokenLimit { limit: 64, .. })
+    ));
+}
+
+#[tokio::test]
+async fn fact_annotations_share_scope_without_enabling_class_expressions() {
+    use owl_structural_model::{
+        Annotation, AnnotationValue, Axiom, AxiomAnnotations, BlankNodeId, Individual,
+        ObjectPropertyExpression,
+    };
+    let input =
+        b"Ontology: Individual: <urn:i> Facts: Annotations: rdfs:seeAlso _:b <urn:p> <urn:j>";
+    let scope = iri("urn:scope");
+    let mut reader =
+        ManchesterReader::new(input.as_slice(), limits(128, 0)).with_blank_scope(scope.clone());
+    for _ in 0..2 {
+        reader.next_event().await.unwrap().unwrap();
+    }
+    let axiom = Axiom::object_property_assertion(
+        ObjectPropertyExpression::named(iri("urn:p")),
+        Individual::named(iri("urn:i")),
+        Individual::named(iri("urn:j")),
+    )
+    .with_annotations(AxiomAnnotations::new(vec![Annotation::new(
+        iri("http://www.w3.org/2000/01/rdf-schema#seeAlso"),
+        AnnotationValue::AnonymousIndividual(BlankNodeId::try_new(scope, "b".to_owned()).unwrap()),
+    )]));
+    assert_eq!(
+        reader.next_event().await.unwrap(),
+        Some(DocumentEvent::Axiom(Box::new(axiom)))
+    );
+    assert_eq!(reader.next_event().await.unwrap(), Some(DocumentEvent::End));
+}

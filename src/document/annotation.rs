@@ -1,5 +1,7 @@
 use iri_rfc3987::Iri;
-use owl_structural_model::{Annotation, AnnotationValue, AxiomAnnotations, OwlLiteral};
+use owl_structural_model::{
+    Annotation, AnnotationValue, AxiomAnnotations, BlankNodeId, OwlLiteral,
+};
 use rdf_structural_model::LanguageTag;
 use tokio::io::AsyncRead;
 
@@ -34,6 +36,29 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         }
         let property = self.resolve_iri(property)?;
         let target = self.required("annotation value").await?;
+        if let Kind::Word(word) = &target.kind
+            && let Some(label) = word.strip_prefix("_:")
+        {
+            let offset = target.offset;
+            let invalid_label = || ReadError::Syntax {
+                expected: "anonymous individual label",
+                offset,
+            };
+            if !valid_local_name(label) {
+                return Err(invalid_label());
+            }
+            let scope = self
+                .blank_scope
+                .as_ref()
+                .ok_or_else(|| ReadError::Unsupported {
+                    keyword: "anonymous annotation value".to_owned(),
+                    offset,
+                })?;
+            self.check_iri_limit(scope.as_str().len(), offset)?;
+            let blank = BlankNodeId::try_new(scope.clone(), label.to_owned())
+                .map_err(|_| invalid_label())?;
+            return Ok((property, AnnotationValue::AnonymousIndividual(blank)));
+        }
         let value = match self
             .iri_or_literal(target, "anonymous annotation value")
             .await?
