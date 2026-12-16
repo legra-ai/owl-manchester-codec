@@ -16,7 +16,7 @@ use crate::{
 mod annotation;
 mod key;
 mod property;
-use property::PropertyDescriptionClause;
+use property::{PropertyDescriptionClause, PropertyRelation};
 mod lexer;
 use lexer::{Kind, Lexer, Operand, Token};
 
@@ -191,6 +191,8 @@ enum FrameList {
     Annotations,
     AnnotationProperty(AnnotationPropertyClause),
     PropertyDescription(PropertyDescriptionClause),
+    PropertyRelation(PropertyRelation),
+    PropertyCharacteristic,
 }
 
 impl FrameList {
@@ -210,6 +212,21 @@ impl FrameList {
             (EntityKind::DataProperty, "Range:") => Some(Self::PropertyDescription(
                 PropertyDescriptionClause::DataRange,
             )),
+            (EntityKind::ObjectProperty | EntityKind::DataProperty, "SubPropertyOf:") => {
+                Some(Self::PropertyRelation(PropertyRelation::SubPropertyOf))
+            }
+            (EntityKind::ObjectProperty | EntityKind::DataProperty, "EquivalentTo:") => {
+                Some(Self::PropertyRelation(PropertyRelation::EquivalentTo))
+            }
+            (EntityKind::ObjectProperty | EntityKind::DataProperty, "DisjointWith:") => {
+                Some(Self::PropertyRelation(PropertyRelation::DisjointWith))
+            }
+            (EntityKind::ObjectProperty, "InverseOf:") => {
+                Some(Self::PropertyRelation(PropertyRelation::InverseOf))
+            }
+            (EntityKind::ObjectProperty | EntityKind::DataProperty, "Characteristics:") => {
+                Some(Self::PropertyCharacteristic)
+            }
             (EntityKind::AnnotationProperty, "Domain:") => {
                 Some(Self::AnnotationProperty(AnnotationPropertyClause::Domain))
             }
@@ -400,6 +417,11 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 let token = self.required("import IRI").await?;
                 Ok(DocumentEvent::Import(self.resolve_iri(token)?))
             }
+            ("SubPropertyChain:", Stage::Frame { entity, .. })
+                if entity.kind() == EntityKind::ObjectProperty =>
+            {
+                self.property_chain(entity.iri().clone(), offset).await
+            }
             ("HasKey:", Stage::Frame { entity, .. }) if entity.kind() == EntityKind::Class => {
                 self.has_key(entity.iri().clone(), offset).await
             }
@@ -501,6 +523,11 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             FrameList::PropertyDescription(clause) => {
                 self.property_description(clause, subject).await?
             }
+            FrameList::PropertyRelation(relation) => {
+                let axiom = self.property_relation(relation, &entity).await?;
+                (axiom, self.lexer.next().await?)
+            }
+            FrameList::PropertyCharacteristic => self.property_characteristic(&entity).await?,
             FrameList::Annotations => {
                 let (property, value) = self.annotation_item().await?;
                 let axiom =
