@@ -578,10 +578,11 @@ async fn delivers_one_annotation_before_reading_the_next_item() {
 }
 
 #[tokio::test]
-async fn refuses_bad_annotation_suffixes_nested_annotations_and_late_imports() {
+async fn refuses_bad_annotation_suffixes_and_late_imports() {
     for input in [
         "Ontology: Annotations:",
         "Ontology: Annotations: <urn:p>",
+        "Ontology: Annotations: Annotations: <urn:meta> <urn:target> <urn:p>",
         "Ontology: Annotations: <urn:p> \"a\" @en",
         "Ontology: Annotations: <urn:p> \"a\"^^ <urn:t>",
         "Ontology: Annotations: <urn:p> \"a\"@en--rtl",
@@ -600,10 +601,8 @@ async fn refuses_bad_annotation_suffixes_nested_annotations_and_late_imports() {
         );
         assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
     }
-    for input in [
-        "Ontology: Annotations: Annotations: <urn:meta> <urn:target> <urn:p> <urn:v>",
-        "Ontology: Annotations: <urn:p> _:a",
-    ] {
+    {
+        let input = "Ontology: Annotations: <urn:p> _:a";
         let mut reader = ManchesterReader::new(input.as_bytes(), limits(64, 0));
         assert!(matches!(
             reader.next_event().await,
@@ -726,7 +725,7 @@ async fn maps_each_annotation_property_clause_item_to_its_structural_axiom() {
 }
 
 #[tokio::test]
-async fn streams_frame_annotations_and_refuses_nested_or_malformed_lists() {
+async fn streams_frame_annotations_and_refuses_unsupported_or_malformed_lists() {
     let (mut writer, input) = duplex(256);
     writer
         .write_all(b"Ontology: Class: <urn:C> Annotations: <urn:p> \"one\",")
@@ -759,7 +758,6 @@ async fn streams_frame_annotations_and_refuses_nested_or_malformed_lists() {
     ));
 
     for input in [
-        "Ontology: Class: <urn:C> Annotations: Annotations: <urn:meta> <urn:value> <urn:p> <urn:v>",
         "Ontology: AnnotationProperty: <urn:p> Domain: Annotations: <urn:meta> <urn:v> <urn:C>",
         "Ontology: Class: <urn:p> HasKey: <urn:q>",
     ] {
@@ -1972,7 +1970,7 @@ async fn refuses_unsupported_or_malformed_facts_before_emission() {
             reader.next_event().await.unwrap().unwrap();
         }
         let error = reader.next_event().await.unwrap_err();
-        if fact.starts_with("Annotations:") || fact.ends_with("_:b") {
+        if fact.ends_with("_:b") {
             assert!(
                 matches!(error, ReadError::Unsupported { .. }),
                 "{fact}: {error}"
@@ -2456,4 +2454,173 @@ async fn empty_anonymous_frame_cannot_reopen_ontology_imports() {
         Err(ReadError::Syntax { .. })
     ));
     assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+}
+
+#[tokio::test]
+async fn nested_ontology_annotation_matches_manchester_quick_reference() {
+    use owl_structural_model::{Annotation, AnnotationValue, AxiomAnnotations, OwlLiteral};
+
+    // Dated OWL 2 Manchester Syntax Note, §3 (Quick Reference).
+    let input = br#"Prefix: : <http://ex.com/owl/families#>
+Ontology:
+Annotations: creator John,
+             Annotations: rdfs:comment "Creation Year"
+               creationYear 2008,
+             mainClass Person"#;
+    let mut reader = ManchesterReader::new(input.as_slice(), limits(128, 1));
+    reader.next_event().await.unwrap().unwrap();
+    reader.next_event().await.unwrap().unwrap();
+    let root = "http://ex.com/owl/families#";
+    let expected = [
+        Annotation::new(
+            iri(&format!("{root}creator")),
+            AnnotationValue::Iri(iri(&format!("{root}John"))),
+        ),
+        Annotation::new(
+            iri(&format!("{root}creationYear")),
+            AnnotationValue::Literal(
+                OwlLiteral::typed("2008", iri("http://www.w3.org/2001/XMLSchema#integer")).unwrap(),
+            ),
+        )
+        .with_annotations(AxiomAnnotations::new(vec![Annotation::new(
+            iri("http://www.w3.org/2000/01/rdf-schema#comment"),
+            AnnotationValue::Literal(OwlLiteral::string("Creation Year")),
+        )])),
+        Annotation::new(
+            iri(&format!("{root}mainClass")),
+            AnnotationValue::Iri(iri(&format!("{root}Person"))),
+        ),
+    ];
+    for annotation in expected {
+        assert_eq!(
+            reader.next_event().await.unwrap(),
+            Some(DocumentEvent::OntologyAnnotation(Box::new(annotation)))
+        );
+    }
+    assert_eq!(reader.next_event().await.unwrap(), Some(DocumentEvent::End));
+}
+
+#[tokio::test]
+async fn nested_frame_annotation_streams_with_next_operand_withheld() {
+    use owl_structural_model::{
+        Annotation, AnnotationSubject, AnnotationValue, Axiom, AxiomAnnotations,
+    };
+
+    let (mut source, input) = duplex(256);
+    source.write_all(b"Ontology: Class: <urn:C> Annotations: Annotations: Annotations: <urn:deep> <urn:v> <urn:inner> <urn:v>, <urn:sibling> <urn:v> <urn:root> <urn:v>,").await.unwrap();
+    let mut reader = ManchesterReader::new(input, limits(128, 0));
+    reader.next_event().await.unwrap().unwrap();
+    reader.next_event().await.unwrap().unwrap();
+    let value = AnnotationValue::Iri(iri("urn:v"));
+    let first = Annotation::new(iri("urn:inner"), value.clone()).with_annotations(
+        AxiomAnnotations::new(vec![Annotation::new(iri("urn:deep"), value.clone())]),
+    );
+    let sibling = Annotation::new(iri("urn:sibling"), value.clone());
+    let axiom =
+        Axiom::annotation_assertion(iri("urn:root"), AnnotationSubject::Iri(iri("urn:C")), value)
+            .with_annotations(AxiomAnnotations::new(vec![first, sibling]));
+    {
+        let mut event = std::pin::pin!(reader.next_event());
+        poll_fn(|cx| {
+            let Poll::Ready(result) = event.as_mut().poll(cx) else {
+                panic!("reader waited for another frame annotation");
+            };
+            assert_eq!(
+                result.unwrap(),
+                Some(DocumentEvent::Axiom(Box::new(axiom.clone())))
+            );
+            Poll::Ready(())
+        })
+        .await;
+    }
+    drop(reader);
+    assert_eq!(
+        source
+            .write_all(b"<urn:next> <urn:value>")
+            .await
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::BrokenPipe
+    );
+}
+
+#[tokio::test]
+async fn nested_fact_annotations_share_one_node_budget() {
+    let input = b"Ontology: Individual: <urn:i> Facts: Annotations: Annotations: <urn:inner> <urn:v> <urn:outer> <urn:v>, <urn:sibling> <urn:v> <urn:p> <urn:j>";
+    for limit in [2, 3] {
+        let mut reader = ManchesterReader::new(input.as_slice(), limits(128, 0))
+            .with_axiom_operand_limit(NonZeroUsize::new(limit).unwrap());
+        reader.next_event().await.unwrap().unwrap();
+        reader.next_event().await.unwrap().unwrap();
+        let actual = reader.next_event().await;
+        if limit == 2 {
+            assert!(matches!(
+                actual,
+                Err(ReadError::AxiomOperandLimit { limit: 2, .. })
+            ));
+        } else {
+            let Some(DocumentEvent::Axiom(axiom)) = actual.unwrap() else {
+                panic!("expected fully annotated axiom");
+            };
+            let annotations = axiom.annotations().as_slice();
+            assert_eq!(annotations.len(), 2);
+            assert_eq!(annotations[0].property(), &iri("urn:outer"));
+            assert_eq!(
+                annotations[0].annotations().as_slice()[0].property(),
+                &iri("urn:inner")
+            );
+            assert_eq!(annotations[1].property(), &iri("urn:sibling"));
+            assert_eq!(reader.next_event().await.unwrap(), Some(DocumentEvent::End));
+        }
+    }
+}
+
+#[tokio::test]
+async fn annotation_depth_is_bounded_independently_of_node_budget() {
+    for depth in [64, 65] {
+        let input = format!(
+            "Ontology: {}{}",
+            "Annotations: ".repeat(depth),
+            "<urn:p> <urn:v> ".repeat(depth)
+        );
+        let mut reader = ManchesterReader::new(input.as_bytes(), limits(128, 0));
+        reader.next_event().await.unwrap().unwrap();
+        let actual = reader.next_event().await;
+        if depth == 64 {
+            let Some(DocumentEvent::OntologyAnnotation(annotation)) = actual.unwrap() else {
+                panic!("expected nested ontology annotation");
+            };
+            let mut child = annotation.as_ref();
+            for _ in 1..depth {
+                child = &child.annotations().as_slice()[0];
+            }
+            assert!(child.annotations().is_empty());
+        } else {
+            assert!(matches!(
+                actual,
+                Err(ReadError::AnnotationDepthLimit { limit: 64, .. })
+            ));
+        }
+    }
+}
+
+#[tokio::test]
+async fn exhausted_nested_list_budget_refuses_before_reading_another_item() {
+    let (mut source, input) = duplex(128);
+    source
+        .write_all(b"Ontology: Annotations: Annotations: <urn:child> <urn:v>,")
+        .await
+        .unwrap();
+    let mut reader = ManchesterReader::new(input, limits(128, 0))
+        .with_axiom_operand_limit(NonZeroUsize::new(2).unwrap());
+    reader.next_event().await.unwrap().unwrap();
+    let mut call = std::pin::pin!(reader.next_event());
+    poll_fn(|cx| {
+        assert!(matches!(
+            call.as_mut().poll(cx),
+            Poll::Ready(Err(ReadError::AxiomOperandLimit { limit: 2, .. }))
+        ));
+        Poll::Ready(())
+    })
+    .await;
 }

@@ -60,13 +60,15 @@ lexical forms, expanding numeric shorthand to the corresponding XSD datatype.
 The [Manchester annotation target grammar](https://www.w3.org/TR/2012/NOTE-owl2-manchester-syntax-20121211/#Ontologies_and_Annotations)
 also allows anonymous individuals. Pass a caller-owned document scope with
 `with_blank_scope` or `with_class_expressions` to enable those values in
-ontology, named-frame and fact annotations. Nested annotations remain
-unsupported.
+ontology, frame and fact annotations. Leading `Annotations:` can decorate
+those annotations recursively. Each annotation tree, or entire annotation
+list on one fact, shares the configured axiom operand budget. Nesting has
+a separate limit of 64 levels.
 
 The reader streams declaration axioms for each named class,
 datatype, object property, data property, annotation property and individual
 frame. It emits each declaration as soon as its frame name is read.
-Flat `Annotations:` lists in named frames stream annotation assertions
+`Annotations:` lists in named frames stream annotation assertions
 about the current entity. Datatype frames stream an unannotated
 `EquivalentTo:` datatype definition with one range. Named datatypes work by
 default. Enable complex data ranges with `with_class_expressions`, using the
@@ -91,9 +93,8 @@ individuals and emit a single axiom. When a document scope is supplied,
 individual relations also accept anonymous operands. `Facts:` streams positive and negative
 assertions with named individual, scoped anonymous individual or literal
 targets. It uses the existing token
-and expanded IRI limits. Each fact can carry a flat `Annotations:` list bounded by the configured axiom operand limit. The reader emits no declaration for an anonymous frame, in accordance with
+and expanded IRI limits. Each fact can carry an `Annotations:` list bounded by the configured axiom operand limit. The reader emits no declaration for an anonymous frame, in accordance with
 the [Manchester frame mapping](https://www.w3.org/TR/2012/NOTE-owl2-manchester-syntax-20121211/#Formal_Description_for_Mapping_to_OWL_2_Functional-Style_Syntax).
-Nested annotations remain unsupported.
 
 Class-frame `SubClassOf:`, `EquivalentTo:` and `DisjointWith:` clauses
 stream one axiom per unannotated operand. By default the reader accepts
