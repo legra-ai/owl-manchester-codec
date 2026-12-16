@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, fmt, io, num::NonZeroUsize};
 
 use iri_rfc3987::Iri;
-use owl_structural_model::{Axiom, Entity, EntityKind, OntologyId};
+use owl_structural_model::{Axiom, ClassExpression, Entity, EntityKind, OntologyId};
 use rdf_winnow::pn::is_pn_chars_base;
 use tokio::io::AsyncRead;
 
@@ -122,11 +122,40 @@ impl std::error::Error for ReadError {
 enum Stage {
     Prefixes,
     Imports,
-    Frame(EntityKind),
+    Frame {
+        entity: Entity,
+        next: Option<ClassClause>,
+    },
     Done,
 }
 
-/// Tokio pull reader for Manchester headers and named declaration frames.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClassClause {
+    SubClassOf,
+    EquivalentTo,
+    DisjointWith,
+}
+
+impl ClassClause {
+    fn parse(word: &str) -> Option<Self> {
+        match word {
+            "SubClassOf:" => Some(Self::SubClassOf),
+            "EquivalentTo:" => Some(Self::EquivalentTo),
+            "DisjointWith:" => Some(Self::DisjointWith),
+            _ => None,
+        }
+    }
+
+    fn spelling(self) -> &'static str {
+        match self {
+            Self::SubClassOf => "SubClassOf:",
+            Self::EquivalentTo => "EquivalentTo:",
+            Self::DisjointWith => "DisjointWith:",
+        }
+    }
+}
+
+/// Tokio pull reader for Manchester headers and supported named frame clauses.
 ///
 /// The reader uses fixed read-ahead and bounded token and prefix storage. It
 /// leaves import resolution to the caller and returns a typed error at an
@@ -169,6 +198,13 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     }
 
     async fn event(&mut self) -> Result<DocumentEvent, ReadError> {
+        if let Stage::Frame {
+            entity,
+            next: Some(clause),
+        } = &self.stage
+        {
+            return self.class_clause(*clause, entity.iri().clone()).await;
+        }
         let token = match self.lookahead.take() {
             Some(token) => Some(token),
             None => self.lexer.next().await?,
@@ -194,14 +230,20 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 let token = self.required("import IRI").await?;
                 Ok(DocumentEvent::Import(self.resolve_iri(token)?))
             }
-            (word, Stage::Imports | Stage::Frame(_)) if let Some(kind) = entity_kind(word) => {
+            (word, Stage::Imports | Stage::Frame { .. }) if let Some(kind) = entity_kind(word) => {
                 self.declaration(kind).await
             }
             ("Annotations:", Stage::Imports) => Err(ReadError::Unsupported { keyword, offset }),
-            (word, Stage::Imports | Stage::Frame(_)) if miscellaneous(word) => {
+            (word, Stage::Imports | Stage::Frame { .. }) if miscellaneous(word) => {
                 Err(ReadError::Unsupported { keyword, offset })
             }
-            (word, Stage::Frame(kind)) if frame_clause(*kind, word) => {
+            (word, Stage::Frame { entity, .. })
+                if entity.kind() == EntityKind::Class
+                    && let Some(clause) = ClassClause::parse(word) =>
+            {
+                self.class_clause(clause, entity.iri().clone()).await
+            }
+            (word, Stage::Frame { entity, .. }) if frame_clause(entity.kind(), word) => {
                 Err(ReadError::Unsupported { keyword, offset })
             }
             _ => Err(ReadError::Syntax {
@@ -230,10 +272,93 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             }
             _ => self.resolve_iri(token)?,
         };
-        self.stage = Stage::Frame(kind);
-        Ok(DocumentEvent::Axiom(Box::new(Axiom::declaration(
-            Entity::new(kind, iri),
-        ))))
+        let entity = Entity::new(kind, iri);
+        self.stage = Stage::Frame {
+            entity: entity.clone(),
+            next: None,
+        };
+        Ok(DocumentEvent::Axiom(Box::new(Axiom::declaration(entity))))
+    }
+
+    async fn class_clause(
+        &mut self,
+        clause: ClassClause,
+        subject: Iri<String>,
+    ) -> Result<DocumentEvent, ReadError> {
+        let token = self.required("named class operand").await?;
+        if matches!(&token.kind, Kind::OpenGroup | Kind::OpenEnumeration)
+            || matches!(&token.kind, Kind::Word(word) if matches!(word.as_str(), "not" | "inverse" | "Annotations:"))
+        {
+            return Err(ReadError::Unsupported {
+                keyword: clause.spelling().to_owned(),
+                offset: token.offset,
+            });
+        }
+        let object = self.resolve_iri(token)?;
+
+        // An IRI can be the start of a complex operand. Check the grammar
+        // boundary before emitting a named axiom.
+        let next = match self.lexer.next().await? {
+            None => None,
+            Some(Token {
+                kind: Kind::Comma, ..
+            }) => Some(clause),
+            Some(Token {
+                kind: Kind::Word(word),
+                offset,
+            }) if entity_kind(&word).is_some()
+                || miscellaneous(&word)
+                || frame_clause(EntityKind::Class, &word) =>
+            {
+                self.lookahead = Some(Token {
+                    kind: Kind::Word(word),
+                    offset,
+                });
+                None
+            }
+            Some(Token {
+                kind: Kind::Word(word),
+                offset,
+            }) if matches!(
+                word.as_str(),
+                "and"
+                    | "or"
+                    | "that"
+                    | "some"
+                    | "only"
+                    | "min"
+                    | "max"
+                    | "exactly"
+                    | "value"
+                    | "Self"
+            ) =>
+            {
+                return Err(ReadError::Unsupported {
+                    keyword: clause.spelling().to_owned(),
+                    offset,
+                });
+            }
+            Some(token) => {
+                return Err(ReadError::Syntax {
+                    expected: "comma, class clause, or next frame",
+                    offset: token.offset,
+                });
+            }
+        };
+        self.stage = Stage::Frame {
+            entity: Entity::class(subject.clone()),
+            next,
+        };
+        let subject = ClassExpression::named(subject);
+        let object = ClassExpression::named(object);
+        let axiom = match clause {
+            ClassClause::SubClassOf => Axiom::sub_class_of(subject, object),
+            ClassClause::EquivalentTo => Axiom::equivalent_classes(vec![subject, object])
+                .expect("binary Manchester clause supplies two operands"),
+            ClassClause::DisjointWith => Axiom::disjoint_classes(vec![subject, object])
+                .expect("binary Manchester clause supplies two operands"),
+        };
+        Ok(DocumentEvent::Axiom(Box::new(axiom)))
     }
 
     async fn required(&mut self, expected: &'static str) -> Result<Token, ReadError> {
@@ -353,7 +478,7 @@ impl Stage {
         match self {
             Self::Prefixes => "Prefix: or Ontology:",
             Self::Imports => "Import:, ontology frame, or end of document",
-            Self::Frame(_) => "frame clause, ontology frame, or end of document",
+            Self::Frame { .. } => "frame clause, ontology frame, or end of document",
             Self::Done => "end of document",
         }
     }
