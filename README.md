@@ -130,9 +130,8 @@ document.
 
 ## Writing ontology documents
 
-`ManchesterWriter` writes `DocumentEvent`s to a blocking sink, and
-`AsyncManchesterWriter` writes them to a Tokio sink. Both consume the reader's
-event stream in order. Between events they keep only the open frame subject,
+`ManchesterWriter` writes `DocumentEvent`s to a Tokio async sink. It consumes
+the reader's event stream in order. Between events it keeps only the open frame subject,
 so memory does not grow with the ontology. `RenderLimits::output_bytes` bounds
 the text of one event. All operands use full IRIs.
 

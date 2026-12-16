@@ -6,8 +6,8 @@ use std::{collections::HashMap, num::NonZeroUsize};
 
 use iri_rfc3987::Iri;
 use owl_manchester_codec::{
-    AsyncManchesterWriter, DocumentEvent, DocumentLimits, Limits, ManchesterReader,
-    ManchesterWriter, NameRole, RenderLimits,
+    DocumentEvent, DocumentLimits, Limits, ManchesterReader, ManchesterWriter, NameRole,
+    RenderLimits,
 };
 use owl_structural_model::Axiom;
 
@@ -79,12 +79,11 @@ impl DataProperties {
     /// and the written document.
     pub async fn round_trip(self, text: &str) -> (Vec<DocumentEvent>, String) {
         let events = self.read(text).await;
-        let written = write(&events);
-        assert_eq!(written, write_async(&events).await);
+        let written = write(&events).await;
         let reread = self.read(&written).await;
         assert_eq!(Document::new(&reread), Document::new(&events), "{written}");
         // The written form is a fixed point of a second round trip.
-        assert_eq!(write(&reread), written);
+        assert_eq!(write(&reread).await, written);
         (events, written)
     }
 }
@@ -95,18 +94,8 @@ pub fn writer() -> ManchesterWriter<Vec<u8>> {
         .with_blank_scope(iri(SCOPE))
 }
 
-pub fn write(events: &[DocumentEvent]) -> String {
+pub async fn write(events: &[DocumentEvent]) -> String {
     let mut writer = writer();
-    for event in events {
-        writer.write_event(event).unwrap();
-    }
-    String::from_utf8(writer.finish().unwrap()).unwrap()
-}
-
-pub async fn write_async(events: &[DocumentEvent]) -> String {
-    let mut writer = AsyncManchesterWriter::new(Vec::new(), render_limits())
-        .unwrap()
-        .with_blank_scope(iri(SCOPE));
     for event in events {
         writer.write_event(event).await.unwrap();
     }

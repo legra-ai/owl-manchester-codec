@@ -12,4 +12,4 @@ mod sink;
 mod subject;
 
 pub use error::WriteError;
-pub use sink::{AsyncManchesterWriter, ManchesterWriter};
+pub use sink::ManchesterWriter;

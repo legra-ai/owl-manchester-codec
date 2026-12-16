@@ -2,10 +2,10 @@
 
 mod support;
 
-use std::{io, num::NonZeroUsize};
+use std::num::NonZeroUsize;
 
 use owl_manchester_codec::{
-    AsyncManchesterWriter, DocumentEvent, ManchesterWriter, RenderError, RenderLimits, WriteError,
+    DocumentEvent, ManchesterWriter, RenderError, RenderLimits, WriteError,
 };
 use owl_structural_model::{
     Annotation, AnnotationSubject, AnnotationValue, Axiom, ClassExpression, DataRange, Entity,
@@ -43,8 +43,8 @@ fn comment(text: &str) -> owl_structural_model::AxiomAnnotations {
     )])
 }
 
-#[test]
-fn groups_consecutive_axioms_by_frame_subject() {
+#[tokio::test]
+async fn groups_consecutive_axioms_by_frame_subject() {
     let events = [
         ontology(),
         axiom(Axiom::sub_class_of(class("A"), class("B"))),
@@ -61,7 +61,7 @@ fn groups_consecutive_axioms_by_frame_subject() {
         DocumentEvent::End,
     ];
     assert_eq!(
-        write(&events),
+        write(&events).await,
         "Ontology:\n\nClass: <urn:A>\n    SubClassOf: <urn:B>\n    SubClassOf: Annotations: \
          <urn:comment> \"why\" <urn:C>\n    DisjointWith: <urn:D>\n\nEquivalentClasses: <urn:B>, \
          <urn:C>\n\nClass: <urn:A>\n    SubClassOf: <urn:D>\n\nObjectProperty: <urn:q>\n    \
@@ -84,7 +84,7 @@ async fn undeclared_frames_read_back_with_their_implied_declarations() {
         )),
         DocumentEvent::End,
     ];
-    let written = write(&events);
+    let written = write(&events).await;
     assert_eq!(written.matches("\nDatatype: <urn:D>\n").count(), 2);
     let declaration = axiom(Axiom::declaration(Entity::datatype(iri("urn:D"))));
     events.splice(1..1, [declaration.clone(), declaration]);
@@ -94,8 +94,8 @@ async fn undeclared_frames_read_back_with_their_implied_declarations() {
     );
 }
 
-#[test]
-fn refuses_axioms_without_a_manchester_form() {
+#[tokio::test]
+async fn refuses_axioms_without_a_manchester_form() {
     let directional = OwlLiteral::directional(
         "x",
         LanguageTag::try_new("en".to_owned()).unwrap(),
@@ -134,17 +134,17 @@ fn refuses_axioms_without_a_manchester_form() {
         ),
     ] {
         let mut writer = writer();
-        writer.write_event(&ontology()).unwrap();
+        writer.write_event(&ontology()).await.unwrap();
         assert!(matches!(
-            writer.write_event(&axiom(value)),
+            writer.write_event(&axiom(value)).await,
             Err(WriteError::Unsupported { construct }) if construct == expected
         ));
     }
     let mut writer = writer();
-    writer.write_event(&ontology()).unwrap();
+    writer.write_event(&ontology()).await.unwrap();
     let fact = Axiom::data_property_assertion(iri("urn:p"), individual("a"), directional);
     assert!(matches!(
-        writer.write_event(&axiom(fact)),
+        writer.write_event(&axiom(fact)).await,
         Err(WriteError::Render(RenderError::Unsupported))
     ));
     let note = Axiom::annotation_assertion(
@@ -153,44 +153,52 @@ fn refuses_axioms_without_a_manchester_form() {
         AnnotationValue::Iri(iri("urn:B")),
     );
     assert!(matches!(
-        writer.write_event(&axiom(note.clone())),
+        writer.write_event(&axiom(note.clone())).await,
         Err(WriteError::UnframedAnnotation)
     ));
     // A failed render writes nothing and the writer continues.
     writer
         .write_event(&axiom(Axiom::declaration(Entity::class(iri("urn:A")))))
+        .await
         .unwrap();
-    writer.write_event(&axiom(note)).unwrap();
-    writer.write_event(&DocumentEvent::End).unwrap();
+    writer.write_event(&axiom(note)).await.unwrap();
+    writer.write_event(&DocumentEvent::End).await.unwrap();
     assert_eq!(
         String::from_utf8(writer.finish().unwrap()).unwrap(),
         "Ontology:\n\nClass: <urn:A>\n    Annotations: <urn:comment> <urn:B>\n"
     );
 }
 
-#[test]
-fn enforces_document_order_and_prefix_names() {
+#[tokio::test]
+async fn enforces_document_order_and_prefix_names() {
     let mut writer = writer();
     assert!(matches!(
-        writer.write_event(&axiom(Axiom::declaration(Entity::class(iri("urn:A"))))),
+        writer
+            .write_event(&axiom(Axiom::declaration(Entity::class(iri("urn:A")))))
+            .await,
         Err(WriteError::OutOfOrder { event: "Axiom", .. })
     ));
     for (name, namespace) in [("Class", "urn:x#"), ("owl", "urn:x#"), ("a b", "urn:x#")] {
         assert!(matches!(
-            writer.write_event(&DocumentEvent::Prefix {
-                name: name.to_owned(),
-                namespace: iri(namespace),
-            }),
+            writer
+                .write_event(&DocumentEvent::Prefix {
+                    name: name.to_owned(),
+                    namespace: iri(namespace),
+                })
+                .await,
             Err(WriteError::PrefixDeclaration { .. })
         ));
     }
-    writer.write_event(&ontology()).unwrap();
+    writer.write_event(&ontology()).await.unwrap();
     writer
         .write_event(&axiom(Axiom::declaration(Entity::class(iri("urn:A")))))
+        .await
         .unwrap();
     let annotation = Annotation::new(iri("urn:p"), AnnotationValue::Iri(iri("urn:v")));
     assert!(matches!(
-        writer.write_event(&DocumentEvent::OntologyAnnotation(Box::new(annotation))),
+        writer
+            .write_event(&DocumentEvent::OntologyAnnotation(Box::new(annotation)))
+            .await,
         Err(WriteError::OutOfOrder {
             event: "OntologyAnnotation",
             ..
@@ -199,55 +207,32 @@ fn enforces_document_order_and_prefix_names() {
     assert!(matches!(writer.finish(), Err(WriteError::Incomplete)));
 }
 
-#[test]
-fn bounds_each_event_and_requires_the_blank_scope() {
+#[tokio::test]
+async fn bounds_each_event_and_requires_the_blank_scope() {
     let limits = RenderLimits {
         output_bytes: NonZeroUsize::new(24).unwrap(),
         ..render_limits()
     };
     let mut writer = ManchesterWriter::new(Vec::new(), limits).unwrap();
-    writer.write_event(&ontology()).unwrap();
+    writer.write_event(&ontology()).await.unwrap();
     let long = Axiom::declaration(Entity::class(iri("urn:a-class-name-beyond-the-bound")));
     assert!(matches!(
-        writer.write_event(&axiom(long)),
+        writer.write_event(&axiom(long)).await,
         Err(WriteError::Render(RenderError::OutputLimit { limit: 24 }))
     ));
     let blank = owl_structural_model::BlankNodeId::try_new(iri("urn:s"), "b".to_owned()).unwrap();
     let anonymous = Axiom::class_assertion(class("A"), Individual::anonymous(blank));
     assert!(matches!(
-        writer.write_event(&axiom(anonymous)),
+        writer.write_event(&axiom(anonymous)).await,
         Err(WriteError::Render(RenderError::BlankNodeScope))
     ));
 }
 
-struct FailingSink;
-
-impl io::Write for FailingSink {
-    fn write(&mut self, _: &[u8]) -> io::Result<usize> {
-        Err(io::Error::other("sink failed"))
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
 #[tokio::test]
-async fn a_failed_sink_stops_both_writers() {
-    let mut writer = ManchesterWriter::new(FailingSink, render_limits()).unwrap();
-    assert!(matches!(
-        writer.write_event(&ontology()),
-        Err(WriteError::Io(_))
-    ));
-    assert!(matches!(
-        writer.write_event(&ontology()),
-        Err(WriteError::Stopped)
-    ));
-    assert!(matches!(writer.finish(), Err(WriteError::Stopped)));
-
+async fn a_failed_sink_stops_the_writer() {
     let (sink, source) = tokio::io::duplex(64);
     drop(source);
-    let mut writer = AsyncManchesterWriter::new(sink, render_limits()).unwrap();
+    let mut writer = ManchesterWriter::new(sink, render_limits()).unwrap();
     assert!(matches!(
         writer.write_event(&ontology()).await,
         Err(WriteError::Io(_))
