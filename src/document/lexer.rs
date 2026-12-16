@@ -1,0 +1,135 @@
+use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
+
+use super::ReadError;
+
+pub(super) enum Kind {
+    FullIri(String),
+    Word(String),
+}
+
+pub(super) struct Token {
+    pub kind: Kind,
+    pub offset: usize,
+}
+
+pub(super) struct Lexer<R> {
+    source: BufReader<R>,
+    limit: usize,
+    offset: usize,
+    eof: bool,
+}
+
+impl<R: AsyncRead + Unpin> Lexer<R> {
+    pub fn new(source: R, capacity: usize, limit: usize) -> Self {
+        Self {
+            source: BufReader::with_capacity(capacity, source),
+            limit,
+            offset: 0,
+            eof: false,
+        }
+    }
+
+    pub fn offset(&self) -> usize {
+        self.offset
+    }
+
+    pub async fn next(&mut self) -> Result<Option<Token>, ReadError> {
+        while let Some(byte) = self.peek().await? {
+            let offset = self.offset;
+            let kind = match byte {
+                b' ' | b'\t' | b'\r' | b'\n' => {
+                    self.advance();
+                    continue;
+                }
+                b'#' => {
+                    self.take_until(offset, |byte| matches!(byte, b'\r' | b'\n'))
+                        .await?;
+                    continue;
+                }
+                b'<' => {
+                    self.advance();
+                    let value = self.take_until(offset, |byte| byte == b'>').await?;
+                    if self.peek().await? != Some(b'>') {
+                        return Err(ReadError::Syntax {
+                            expected: "closing IRI bracket",
+                            offset,
+                        });
+                    }
+                    self.advance();
+                    Kind::FullIri(value)
+                }
+                byte if delimiter(byte) => {
+                    return Err(ReadError::Syntax {
+                        expected: "header token",
+                        offset,
+                    });
+                }
+                _ => Kind::Word(self.take_until(offset, delimiter).await?),
+            };
+            return Ok(Some(Token { kind, offset }));
+        }
+        Ok(None)
+    }
+
+    async fn peek(&mut self) -> Result<Option<u8>, ReadError> {
+        if self.eof {
+            return Ok(None);
+        }
+        let byte = self
+            .source
+            .fill_buf()
+            .await
+            .map_err(ReadError::Io)?
+            .first()
+            .copied();
+        self.eof = byte.is_none();
+        Ok(byte)
+    }
+
+    fn advance(&mut self) {
+        self.source.consume(1);
+        self.offset += 1;
+    }
+
+    async fn take_until(
+        &mut self,
+        offset: usize,
+        stop: impl Fn(u8) -> bool,
+    ) -> Result<String, ReadError> {
+        let mut token = Vec::new();
+        while let Some(byte) = self.peek().await? {
+            if stop(byte) {
+                break;
+            }
+            if token.len() == self.limit {
+                return Err(ReadError::TokenLimit {
+                    limit: self.limit,
+                    offset,
+                });
+            }
+            token.push(byte);
+            self.advance();
+        }
+        String::from_utf8(token).map_err(|_| ReadError::Utf8 { offset })
+    }
+}
+
+fn delimiter(byte: u8) -> bool {
+    matches!(
+        byte,
+        b' ' | b'\t'
+            | b'\r'
+            | b'\n'
+            | b'#'
+            | b'<'
+            | b'>'
+            | b'"'
+            | b'('
+            | b')'
+            | b'['
+            | b']'
+            | b'{'
+            | b'}'
+            | b','
+    )
+}
