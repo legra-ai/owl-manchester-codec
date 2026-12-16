@@ -19,8 +19,14 @@ use crate::{DocumentEvent, RenderLimits};
 /// back to the same axiom multiset. When another axiom starts a frame that
 /// the stream did not declare, the reread document gains that declaration.
 ///
-/// `limits.output_bytes` bounds the text of one event. Every operand uses
-/// full IRIs. A failed render writes nothing and the writer may continue.
+/// Prefix declarations keep their full namespace IRIs. Every later IRI is
+/// written as a prefixed name when a declared namespace (the longest one)
+/// leaves a SPARQL 1.0 `PN_LOCAL` local part, and as `<full IRI>` otherwise.
+/// Undeclared standard prefixes are not used. A redeclared prefix name is
+/// refused.
+///
+/// `limits.output_bytes` bounds the text of one event. A failed render
+/// writes nothing and the writer may continue.
 /// A failed sink write stops the writer.
 ///
 /// Dropping an in-flight call can leave a partial event in the sink, so

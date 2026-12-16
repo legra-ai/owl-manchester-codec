@@ -86,6 +86,6 @@ async fn coverage_document_round_trips_every_axiom_kind() {
     assert_eq!(kinds(&events), all);
     // Binary relations stay clauses of the frame they were read from.
     assert!(written.contains("    SameAs: Annotations: "));
-    assert!(written.contains("\nEquivalentProperties: <urn:ex#years>, <urn:ex#measure>\n"));
+    assert!(written.contains("\nEquivalentProperties: :years, :measure\n"));
     assert!(written.contains("\nIndividual: _:b1\n"));
 }

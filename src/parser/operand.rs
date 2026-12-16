@@ -1,7 +1,8 @@
 use iri_rfc3987::Iri;
 use owl_structural_model::{BlankNodeId, Cardinality, ClassExpression, Individual};
 
-use super::{Kind, Parser, Token, reserved, standard_prefix, valid_local_name, valid_short};
+use super::{Kind, Parser, Token, reserved};
+use crate::prefixes::{AbbreviatedIri, LOCAL_GRAMMAR};
 use crate::{Name, NameRole, ParseError};
 
 impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
@@ -38,7 +39,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
                     offset: token.offset,
                 };
                 let label = &name[2..];
-                if !valid_local_name(label) {
+                if LOCAL_GRAMMAR.validate(label).is_err() {
                     return Err(invalid_label);
                 }
                 self.check_iri_len(scope.as_str(), token.offset)?;
@@ -79,21 +80,9 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
         match token.kind {
             Kind::Full(value) => self.resolve_full(value, role, offset),
             Kind::Word(word) if reserved(word) => Err(ParseError::Unsupported { offset }),
-            Kind::Word(word) if valid_short(word) => {
-                if let Some((prefix, local)) = word.split_once(':')
-                    && let Some(namespace) = standard_prefix(prefix)
-                {
-                    let length = namespace.len().saturating_add(local.len());
-                    if length > self.limits.iri_bytes.get() {
-                        return Err(ParseError::IriLimit {
-                            limit: self.limits.iri_bytes.get(),
-                            offset,
-                        });
-                    }
-                    let mut expanded = String::with_capacity(length);
-                    expanded.push_str(namespace);
-                    expanded.push_str(local);
-                    self.resolve_full(&expanded, role, offset)
+            Kind::Word(word) if let Some(name) = AbbreviatedIri::parse(word) => {
+                if let Some(standard) = name.standard() {
+                    self.resolve_full(&standard.expand(name.local()), role, offset)
                 } else {
                     self.resolve_name(Name::Short(word), role, offset)
                 }

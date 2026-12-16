@@ -3,7 +3,10 @@ use owl_structural_model::{Individual, ObjectPropertyExpression, OwlDatatype, Ow
 use rdf_structural_model::LiteralFacets;
 
 use super::{RenderError, RenderLimits};
-use crate::{MAX_DEPTH, valid_local_name};
+use crate::{
+    MAX_DEPTH,
+    prefixes::{DocumentPrefixes, LOCAL_GRAMMAR},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Context {
@@ -17,6 +20,7 @@ pub(crate) struct Renderer<'a> {
     pub(super) output: String,
     pub(super) limits: RenderLimits,
     pub(super) blank_scope: Option<&'a Iri<String>>,
+    prefixes: Option<&'a DocumentPrefixes>,
 }
 
 impl<'a> Renderer<'a> {
@@ -31,7 +35,15 @@ impl<'a> Renderer<'a> {
             output: String::new(),
             limits,
             blank_scope,
+            prefixes: None,
         })
+    }
+
+    /// Write IRIs as prefixed names where these declarations allow it.
+    #[must_use]
+    pub(crate) fn with_prefixes(mut self, prefixes: &'a DocumentPrefixes) -> Self {
+        self.prefixes = Some(prefixes);
+        self
     }
 
     pub(crate) fn into_output(self) -> String {
@@ -77,7 +89,7 @@ impl<'a> Renderer<'a> {
                     return Err(RenderError::BlankNodeScope);
                 }
                 self.check_iri(blank.scope())?;
-                if !valid_local_name(blank.label()) {
+                if LOCAL_GRAMMAR.validate(blank.label()).is_err() {
                     return Err(RenderError::BlankNodeLabel);
                 }
                 self.push("_:")?;
@@ -101,9 +113,14 @@ impl<'a> Renderer<'a> {
 
     pub(crate) fn iri(&mut self, iri: &Iri<String>) -> Result<(), RenderError> {
         self.check_iri(iri)?;
-        self.push("<")?;
-        self.push(iri.as_str())?;
-        self.push(">")
+        let Some(prefixes) = self.prefixes else {
+            self.push("<")?;
+            self.push(iri.as_str())?;
+            return self.push(">");
+        };
+        let mut text = String::new();
+        prefixes.write_iri(iri, &mut text);
+        self.push(&text)
     }
 
     pub(super) fn check_iri(&self, iri: &Iri<String>) -> Result<(), RenderError> {

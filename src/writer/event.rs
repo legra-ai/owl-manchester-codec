@@ -1,12 +1,8 @@
 use iri_rfc3987::Iri;
 use owl_structural_model::{Axiom, OntologyId};
-use rdf_winnow::pn::is_pn_chars_base;
 
 use super::{WriteError, placement::Placement, subject::FrameSubject};
-use crate::{
-    DocumentEvent, RenderLimits, frame_keyword, render::Renderer, reserved, standard_prefix,
-    valid_name,
-};
+use crate::{DocumentEvent, RenderLimits, prefixes::DocumentPrefixes, render::Renderer};
 
 /// Document position, mirroring the reader's stages.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -42,6 +38,7 @@ struct OpenFrame {
 pub(super) struct EventWriter {
     limits: RenderLimits,
     blank_scope: Option<Iri<String>>,
+    prefixes: DocumentPrefixes,
     stage: Stage,
     open: Option<OpenFrame>,
 }
@@ -52,6 +49,7 @@ impl EventWriter {
         Ok(Self {
             limits,
             blank_scope: None,
+            prefixes: DocumentPrefixes::new(),
             stage: Stage::Prefixes,
             open: None,
         })
@@ -66,12 +64,12 @@ impl EventWriter {
     }
 
     pub(super) fn render(&mut self, event: &DocumentEvent) -> Result<String, WriteError> {
-        let mut renderer = Renderer::new(self.limits, self.blank_scope.as_ref())?;
+        if let (DocumentEvent::Prefix { name, namespace }, Stage::Prefixes) = (event, self.stage) {
+            return self.prefix(name, namespace);
+        }
+        let mut renderer =
+            Renderer::new(self.limits, self.blank_scope.as_ref())?.with_prefixes(&self.prefixes);
         let (stage, open) = match (event, self.stage) {
-            (DocumentEvent::Prefix { name, namespace }, Stage::Prefixes) => {
-                prefix(&mut renderer, name, namespace)?;
-                (Stage::Prefixes, None)
-            }
             (DocumentEvent::Ontology(identity), Stage::Prefixes) => {
                 ontology(&mut renderer, identity)?;
                 (Stage::Imports, None)
@@ -108,6 +106,28 @@ impl EventWriter {
         self.stage = stage;
         self.open = open;
         Ok(renderer.into_output())
+    }
+
+    /// Render a prefix declaration with its full namespace IRI and record
+    /// it for the prefixed names of later events.
+    fn prefix(&mut self, name: &str, namespace: &Iri<String>) -> Result<String, WriteError> {
+        let rejected = || WriteError::PrefixDeclaration {
+            name: name.to_owned(),
+        };
+        self.prefixes
+            .check(name, namespace)
+            .map_err(|_| rejected())?;
+        let mut renderer = Renderer::new(self.limits, None)?;
+        renderer.push("Prefix: ")?;
+        renderer.push(name)?;
+        renderer.push(": ")?;
+        renderer.iri(namespace)?;
+        renderer.push("\n")?;
+        let text = renderer.into_output();
+        self.prefixes
+            .declare(name, namespace.clone())
+            .map_err(|_| rejected())?;
+        Ok(text)
     }
 
     /// Render one axiom and return the frame left open after it.
@@ -149,26 +169,6 @@ impl EventWriter {
             }
         }
     }
-}
-
-fn prefix(
-    renderer: &mut Renderer<'_>,
-    name: &str,
-    namespace: &Iri<String>,
-) -> Result<(), WriteError> {
-    let valid = name.is_empty()
-        || (!reserved(name) && !frame_keyword(name) && valid_name(name, is_pn_chars_base));
-    if !valid || standard_prefix(name).is_some_and(|fixed| fixed != namespace.as_str()) {
-        return Err(WriteError::PrefixDeclaration {
-            name: name.to_owned(),
-        });
-    }
-    renderer.push("Prefix: ")?;
-    renderer.push(name)?;
-    renderer.push(": ")?;
-    renderer.iri(namespace)?;
-    renderer.push("\n")?;
-    Ok(())
 }
 
 fn ontology(renderer: &mut Renderer<'_>, identity: &OntologyId) -> Result<(), WriteError> {
