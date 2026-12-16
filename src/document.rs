@@ -2,26 +2,30 @@ use std::{collections::BTreeMap, fmt, io, num::NonZeroUsize};
 
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    Annotation, AnnotationSubject, Axiom, BlankNodeId, ClassExpression, Entity, EntityKind,
-    Individual, OntologyId,
+    Annotation, AnnotationSubject, Axiom, AxiomAnnotations, BlankNodeId, ClassExpression, Entity,
+    EntityKind, Individual, OntologyId,
 };
 use rdf_winnow::pn::is_pn_chars_base;
 use tokio::io::AsyncRead;
 
 use crate::{
-    Limits, Name, NameRole, ParseError, data_range::datatype_keyword, frame_keyword,
-    parse_class_expression, parse_class_expression_with_scope, reserved, standard_prefix,
-    valid_name, valid_short,
+    Limits, Name, NameRole, ParseError, data_range::datatype_keyword, frame_keyword, reserved,
+    standard_prefix, valid_name, valid_short,
 };
 
 mod annotation;
 mod individual;
 use individual::IndividualRelation;
 mod key;
+use key::KeyProperty;
+mod property_list;
+use property_list::PropertyList;
 mod property;
 use property::{PropertyDescriptionClause, PropertyRelation};
 mod lexer;
-use lexer::{Kind, Lexer, Operand, Token};
+use lexer::{Kind, Lexer, Token};
+mod operand;
+use operand::AnnotatedClass;
 
 /// Resource bounds for the Manchester document reader.
 ///
@@ -79,10 +83,12 @@ pub enum ReadError {
         name: String,
         offset: usize,
     },
-    AmbiguousKeyProperty {
+    /// A key or property-list operand resolved to both object and data roles.
+    AmbiguousPropertyRole {
         offset: usize,
     },
-    UnresolvedKeyProperty {
+    /// A key or property-list operand resolved to neither role.
+    UnresolvedPropertyRole {
         offset: usize,
     },
     AnnotationDepthLimit {
@@ -138,14 +144,14 @@ impl fmt::Display for ReadError {
             Self::UnknownPrefix { name, offset } => {
                 write!(f, "undeclared prefix {name:?} at byte {offset}")
             }
-            Self::AmbiguousKeyProperty { offset } => {
+            Self::AmbiguousPropertyRole { offset } => {
                 write!(
                     f,
-                    "both object and data roles confirmed for key property at byte {offset}"
+                    "both object and data roles confirmed for property at byte {offset}"
                 )
             }
-            Self::UnresolvedKeyProperty { offset } => {
-                write!(f, "unresolved key property role at byte {offset}")
+            Self::UnresolvedPropertyRole { offset } => {
+                write!(f, "unresolved property role at byte {offset}")
             }
             Self::AnnotationDepthLimit { limit, offset } => {
                 write!(
@@ -588,7 +594,9 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 | Stage::OntologyAnnotations { .. }
                 | Stage::Frame { .. }
                 | Stage::Miscellaneous,
-            ) if miscellaneous(word) => Err(ReadError::Unsupported { keyword, offset }),
+            ) if let Some(list) = PropertyList::parse(word) => {
+                self.property_list(list, offset).await
+            }
             (word, Stage::Frame { subject, .. })
                 if let Some(list) = FrameList::parse(subject.kind(), word) =>
             {
@@ -638,12 +646,14 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         let kind = Some(subject.kind());
         let (axiom, boundary) = match list {
             FrameList::Class(clause) => {
-                let (object, boundary) = self.class_operand(clause.spelling(), kind).await?;
+                let AnnotatedClass {
+                    annotations,
+                    class,
+                    boundary,
+                } = self.class_operand(clause.spelling(), kind).await?;
+                let subject = ClassExpression::named(subject.entity().iri().clone());
                 (
-                    clause.axiom(
-                        ClassExpression::named(subject.entity().iri().clone()),
-                        object,
-                    ),
+                    clause.axiom(subject, class).with_annotations(annotations),
                     boundary,
                 )
             }
@@ -697,12 +707,24 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         let frame = matches!(&form, WholeClassAxiom::DisjointUnion(_)).then_some(EntityKind::Class);
         let limit = self.axiom_operand_limit.get();
         let mut operands = Vec::new();
+        let mut axiom_annotations = AxiomAnnotations::empty();
         loop {
             if operands.len() == limit {
                 return Err(ReadError::AxiomOperandLimit { limit, offset });
             }
-            let (operand, boundary) = self.class_operand(form.spelling(), frame).await?;
-            operands.push(operand);
+            let start = self.lexer.offset();
+            let AnnotatedClass {
+                annotations,
+                class,
+                boundary,
+            } = self.class_operand(form.spelling(), frame).await?;
+            if operands.is_empty() {
+                // The grammar places the list annotations before the first operand.
+                axiom_annotations = annotations;
+            } else {
+                unannotated_list_operand(&annotations, start)?;
+            }
+            operands.push(class);
             if !self.list_continues(boundary, frame)? {
                 break;
             }
@@ -718,7 +740,8 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             WholeClassAxiom::EquivalentClasses => Axiom::equivalent_classes(operands),
             WholeClassAxiom::DisjointClasses => Axiom::disjoint_classes(operands),
         }
-        .expect("a checked whole-class list contains at least two source operands");
+        .expect("a checked whole-class list contains at least two source operands")
+        .with_annotations(axiom_annotations);
         // A miscellaneous axiom ends the previous frame. A disjoint union is
         // a class-frame clause, so later clauses keep the same subject.
         if frame.is_none() {
@@ -727,134 +750,23 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         Ok(DocumentEvent::Axiom(Box::new(axiom)))
     }
 
-    async fn class_operand(
-        &mut self,
-        keyword: &'static str,
-        frame: Option<EntityKind>,
-    ) -> Result<(ClassExpression, Option<Token>), ReadError> {
-        if self.class_expressions.is_some() {
-            return self.complex_class_operand(keyword, frame).await;
-        }
-        let token = self.required("named class operand").await?;
-        if matches!(&token.kind, Kind::OpenGroup | Kind::OpenEnumeration)
-            || matches!(&token.kind, Kind::Word(word) if matches!(word.as_str(), "not" | "inverse" | "Annotations:"))
-        {
-            return Err(ReadError::Unsupported {
-                keyword: keyword.to_owned(),
-                offset: token.offset,
-            });
-        }
-        let object = ClassExpression::named(self.resolve_iri(token)?);
-        let boundary = self.lexer.next().await?;
-        if let Some(Token {
-            kind: Kind::Word(word),
-            offset,
-        }) = &boundary
-            && matches!(
-                word.as_str(),
-                "and"
-                    | "or"
-                    | "that"
-                    | "some"
-                    | "only"
-                    | "min"
-                    | "max"
-                    | "exactly"
-                    | "value"
-                    | "Self"
-            )
-        {
-            // A named IRI at the start of a complex expression does not
-            // constitute a complete operand.
-            return Err(ReadError::Unsupported {
-                keyword: keyword.to_owned(),
-                offset: *offset,
-            });
-        }
-        Ok((object, boundary))
-    }
-
-    async fn complex_class_operand(
-        &mut self,
-        keyword: &'static str,
-        frame: Option<EntityKind>,
-    ) -> Result<(ClassExpression, Option<Token>), ReadError> {
-        let (operand, limits) = self.capture_expression_operand(keyword, frame).await?;
-        let ClassExpressions {
-            resolve_property, ..
-        } = self
-            .class_expressions
-            .as_mut()
-            .expect("complex operands enabled");
-        let mut resolve = |name: Name<'_>, role: NameRole| {
-            let iri = resolve_document_name(&self.prefixes, name)?;
-            if matches!(role, NameRole::ObjectProperty | NameRole::DataProperty)
-                && !resolve_property(&iri, role)
-            {
-                return None;
-            }
-            Some(iri)
-        };
-        let object = if let Some(scope) = &self.blank_scope {
-            parse_class_expression_with_scope(&operand.source, limits, scope, &mut resolve)
-        } else {
-            parse_class_expression(&operand.source, limits, &mut resolve)
-        }
-        .map_err(|error| ReadError::ClassExpression {
-            offset: operand.offset,
-            error,
-        })?;
-        Ok((object, operand.boundary))
-    }
-
-    async fn capture_expression_operand(
-        &mut self,
-        keyword: &'static str,
-        frame: Option<EntityKind>,
-    ) -> Result<(Operand, Limits), ReadError> {
-        let mut limits = self
-            .class_expressions
-            .as_ref()
-            .expect("complex operands enabled")
-            .limits;
-        limits.iri_bytes = limits.iri_bytes.min(self.limits.token_bytes);
-        let operand = self
-            .lexer
-            .class_operand(limits.input_bytes.get(), |word| {
-                ontology_body(word) || frame.is_some_and(|kind| frame_clause(kind, word))
-            })
-            .await?;
-        if !operand.has_operand
-            && matches!(&operand.boundary, Some(Token { kind: Kind::Word(word), .. }) if word == "Annotations:")
-        {
-            return Err(ReadError::Unsupported {
-                keyword: keyword.to_owned(),
-                offset: operand.offset,
-            });
-        }
-        Ok((operand, limits))
-    }
-
     async fn annotation_property_clause(
         &mut self,
         clause: AnnotationPropertyClause,
         subject: Iri<String>,
     ) -> Result<Axiom, ReadError> {
-        let token = self.required("annotation property clause IRI").await?;
-        if matches!(&token.kind, Kind::Word(word) if word == "Annotations:") {
-            return Err(ReadError::Unsupported {
-                keyword: "annotated annotation property clause".to_owned(),
-                offset: token.offset,
-            });
-        }
+        let (annotations, token) = self
+            .annotated_token("annotation property clause IRI")
+            .await?;
         let target = self.resolve_iri(token)?;
-        Ok(match clause {
+        let axiom = match clause {
             AnnotationPropertyClause::Domain => Axiom::annotation_property_domain(subject, target),
             AnnotationPropertyClause::Range => Axiom::annotation_property_range(subject, target),
             AnnotationPropertyClause::SubPropertyOf => {
                 Axiom::sub_annotation_property_of(subject, target)
             }
-        })
+        };
+        Ok(axiom.with_annotations(annotations))
     }
 
     fn list_continues(
@@ -1036,6 +948,20 @@ fn resolve_document_name(
             Iri::parse_owned(value).ok()
         }
     }
+}
+
+/// Refuse annotations on a later operand of a list that one axiom annotates.
+fn unannotated_list_operand(
+    annotations: &AxiomAnnotations,
+    offset: usize,
+) -> Result<(), ReadError> {
+    if annotations.is_empty() {
+        return Ok(());
+    }
+    Err(ReadError::Syntax {
+        expected: "annotations only before the first list operand",
+        offset,
+    })
 }
 
 fn ontology_body(word: &str) -> bool {

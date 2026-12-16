@@ -73,23 +73,23 @@ The reader streams declaration axioms for each named class,
 datatype, object property, data property, annotation property and individual
 frame. It emits each declaration as soon as its frame name is read.
 `Annotations:` lists in named frames stream annotation assertions
-about the current entity. Datatype frames stream an unannotated
+about the current entity. Datatype frames stream an
 `EquivalentTo:` datatype definition with one range. Named datatypes work by
 default. Enable complex data ranges with `with_class_expressions`, using the
 same bounded parser as data property ranges. Frame annotations may precede
 or follow the definition.
 Annotation property frames also support
-`Domain:`, `Range:` and `SubPropertyOf:` lists with unannotated IRI operands. Object property domains and ranges
+`Domain:`, `Range:` and `SubPropertyOf:` lists with IRI operands. Object property domains and ranges
 and data property domains use class descriptions. Data property ranges
 use data ranges. These property clauses stream one axiom per operand and
 support complex operands under the same configuration as class frames.
-Object and data property frames also stream unannotated `SubPropertyOf:`,
+Object and data property frames also stream `SubPropertyOf:`,
 `EquivalentTo:`, `DisjointWith:` and `Characteristics:` clauses. Object
 property frames additionally support `InverseOf:` and ordered
 `SubPropertyChain:` clauses. Each property chain has at least two members
 and uses the same whole-axiom operand budget as class lists and keys.
 
-Named and scoped anonymous individual frames stream unannotated `Types:`, `SameAs:`, and
+Named and scoped anonymous individual frames stream `Types:`, `SameAs:`, and
 `DifferentFrom:` one axiom per operand. `Types:` uses the same class
 expression configuration as class frames. Standalone `SameIndividual:` and
 `DifferentIndividuals:` collect one bounded list of at least two
@@ -101,7 +101,7 @@ and expanded IRI limits. Each fact can carry an `Annotations:` list bounded by t
 the [Manchester frame mapping](https://www.w3.org/TR/2012/NOTE-owl2-manchester-syntax-20121211/#Formal_Description_for_Mapping_to_OWL_2_Functional-Style_Syntax).
 
 Class-frame `SubClassOf:`, `EquivalentTo:` and `DisjointWith:` clauses
-stream one axiom per unannotated operand. By default the reader accepts
+stream one axiom per operand. By default the reader accepts
 named operands. Enable complex operands with `with_class_expressions`,
 which uses the editor expression parser on one bounded source span at a
 time. Document prefixes resolve the names. The caller supplies object and
@@ -114,9 +114,17 @@ operands and defaults to a 256-operand budget. Override that budget with
 uses that same budget and emits one axiom for a nonempty property list.
 The resolver separates named data properties from named and inverse object
 properties. Key properties are written in the document without commas.
-Annotated operands, other frame clauses,
-and other miscellaneous axioms return a typed
-unsupported error. Require the final `End` event before accepting a complete
+With the property resolver enabled, `EquivalentProperties:` and
+`DisjointProperties:` emit one object or data property axiom for a list of
+at least two properties that all resolve to the same role, under the same
+budget. Without the resolver they return a typed unsupported error.
+
+Every operand of a frame clause list may start with its own `Annotations:`
+list, and the reader emits that operand's axiom with those annotations.
+Lists that emit one axiom, such as `DisjointUnionOf:`, `HasKey:`,
+`SubPropertyChain:` and the miscellaneous axioms, accept annotations only
+before their first operand and apply them to the axiom. Nested annotations
+and anonymous individual values follow the ontology annotation rules. Require the final `End` event before accepting a complete
 document.
 
 ## Standards and conformance targets

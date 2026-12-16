@@ -115,13 +115,28 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         if !matches!(&token.kind, Kind::Word(word) if word == "Annotations:") {
             return Ok((AxiomAnnotations::empty(), token));
         }
+        let annotations = self.operand_annotation_list().await?;
+        Ok((annotations, self.required(operand).await?))
+    }
+
+    /// Read one required token with its optional leading `Annotations:` list.
+    pub(super) async fn annotated_token(
+        &mut self,
+        expected: &'static str,
+    ) -> Result<(AxiomAnnotations, Token), ReadError> {
+        let token = self.required(expected).await?;
+        self.leading_axiom_annotations(token, expected).await
+    }
+
+    /// Read the annotation list after a consumed `Annotations:` keyword up to,
+    /// but excluding, the annotated operand.
+    pub(super) async fn operand_annotation_list(&mut self) -> Result<AxiomAnnotations, ReadError> {
         let mut nodes = 0;
         let mut annotations = Vec::new();
         loop {
             annotations.push(self.annotation_item(&mut nodes).await?.into_annotation());
-            let boundary = self.required(operand).await?;
-            if !matches!(boundary.kind, Kind::Comma) {
-                return Ok((AxiomAnnotations::new(annotations), boundary));
+            if !self.lexer.skip_comma().await? {
+                return Ok(AxiomAnnotations::new(annotations));
             }
         }
     }

@@ -102,6 +102,27 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
         Ok(None)
     }
 
+    /// Consume a comma after optional whitespace and comments, leaving any
+    /// other token unread for a following raw operand capture.
+    pub async fn skip_comma(&mut self) -> Result<bool, ReadError> {
+        while let Some(byte) = self.peek().await? {
+            match byte {
+                b' ' | b'\t' | b'\r' | b'\n' => self.advance(),
+                b'#' => {
+                    let offset = self.offset;
+                    self.take_until(offset, |byte| matches!(byte, b'\r' | b'\n'))
+                        .await?;
+                }
+                b',' => {
+                    self.advance();
+                    return Ok(true);
+                }
+                _ => return Ok(false),
+            }
+        }
+        Ok(false)
+    }
+
     pub async fn literal_suffix(&mut self) -> Result<Option<Token>, ReadError> {
         if matches!(self.peek().await?, Some(b'@' | b'^')) {
             self.next().await
