@@ -85,6 +85,10 @@ pub enum ReadError {
     UnresolvedKeyProperty {
         offset: usize,
     },
+    AnnotationDepthLimit {
+        limit: usize,
+        offset: usize,
+    },
     AxiomOperandLimit {
         limit: usize,
         offset: usize,
@@ -143,11 +147,14 @@ impl fmt::Display for ReadError {
             Self::UnresolvedKeyProperty { offset } => {
                 write!(f, "unresolved key property role at byte {offset}")
             }
-            Self::AxiomOperandLimit { limit, offset } => {
+            Self::AnnotationDepthLimit { limit, offset } => {
                 write!(
                     f,
-                    "axiom starting at byte {offset} exceeds {limit} operands"
+                    "annotation at byte {offset} exceeds {limit} nesting levels"
                 )
+            }
+            Self::AxiomOperandLimit { limit, offset } => {
+                write!(f, "construct at byte {offset} exceeds {limit} operands")
             }
             Self::DataRange { offset, error } => {
                 write!(f, "data range starting at document byte {offset}: {error}")
@@ -362,8 +369,8 @@ struct ClassExpressions {
 /// Tokio pull reader for Manchester headers, annotations and supported frame clauses.
 ///
 /// The reader uses fixed read-ahead and bounded token and prefix storage. It
-/// leaves import resolution to the caller. Nested annotations and
-/// unsupported frame clauses produce typed errors. Dropping
+/// leaves import resolution to the caller. Annotation depth and operand counts
+/// are bounded. Unsupported frame clauses produce typed errors. Dropping
 /// an in-flight call can consume input, so later calls refuse to resume.
 pub struct ManchesterReader<R> {
     lexer: Lexer<R>,
@@ -426,7 +433,8 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         self
     }
 
-    /// Limit operands collected for a whole-list axiom or annotations on one fact.
+    /// Limit operands for a whole-list axiom, one annotation tree, or all
+    /// annotations on one fact.
     ///
     /// Clauses that emit an axiom for each item may contain more items.
     pub fn with_axiom_operand_limit(mut self, limit: NonZeroUsize) -> Self {
@@ -657,9 +665,13 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                     .await?
             }
             FrameList::Annotations => {
-                let (property, value) = self.annotation_item().await?;
-                let axiom =
-                    Axiom::annotation_assertion(property, subject.annotation_subject(), value);
+                let annotation = self.annotation_item(&mut 0).await?;
+                let axiom = Axiom::annotation_assertion(
+                    annotation.property,
+                    subject.annotation_subject(),
+                    annotation.value,
+                )
+                .with_annotations(annotation.annotations);
                 (axiom, self.lexer.next().await?)
             }
             FrameList::AnnotationProperty(clause) => {

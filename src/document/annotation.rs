@@ -6,6 +6,20 @@ use tokio::io::AsyncRead;
 use super::{DocumentEvent, Kind, ManchesterReader, ReadError, Stage, Token};
 use crate::literal::numeric_literal;
 
+const ANNOTATION_DEPTH: usize = 64;
+
+pub(super) struct ParsedAnnotation {
+    pub(super) property: Iri<String>,
+    pub(super) value: AnnotationValue,
+    pub(super) annotations: AxiomAnnotations,
+}
+
+impl ParsedAnnotation {
+    fn into_annotation(self) -> Annotation {
+        Annotation::new(self.property, self.value).with_annotations(self.annotations)
+    }
+}
+
 pub(super) enum IndividualOrLiteral {
     Individual(Individual),
     Literal(OwlLiteral),
@@ -13,25 +27,67 @@ pub(super) enum IndividualOrLiteral {
 
 impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     pub(super) async fn ontology_annotation(&mut self) -> Result<DocumentEvent, ReadError> {
-        let (property, value) = self.annotation_item().await?;
+        let annotation = self.annotation_item(&mut 0).await?;
         let boundary = self.lexer.next().await?;
         let next = self.list_continues(boundary, None)?;
         self.stage = Stage::OntologyAnnotations { next };
         Ok(DocumentEvent::OntologyAnnotation(Box::new(
-            Annotation::new(property, value),
+            annotation.into_annotation(),
         )))
     }
 
     pub(super) async fn annotation_item(
         &mut self,
-    ) -> Result<(Iri<String>, AnnotationValue), ReadError> {
-        let property = self.required("annotation property IRI").await?;
-        if matches!(&property.kind, Kind::Word(word) if word == "Annotations:") {
-            return Err(ReadError::Unsupported {
-                keyword: "nested Annotations:".to_owned(),
-                offset: property.offset,
+        nodes: &mut usize,
+    ) -> Result<ParsedAnnotation, ReadError> {
+        let mut property = self.reserve_annotation_property(nodes).await?;
+        let mut frames: Vec<Vec<Annotation>> = Vec::new();
+        'item: loop {
+            while matches!(&property.kind, Kind::Word(word) if word == "Annotations:") {
+                if frames.len() + 1 == ANNOTATION_DEPTH {
+                    return Err(ReadError::AnnotationDepthLimit {
+                        limit: ANNOTATION_DEPTH,
+                        offset: property.offset,
+                    });
+                }
+                frames.push(Vec::new());
+                property = self.reserve_annotation_property(nodes).await?;
+            }
+            let mut annotation = self.annotation_payload(property, Vec::new()).await?;
+            while let Some(children) = frames.last_mut() {
+                children.push(annotation.into_annotation());
+                let boundary = self
+                    .required("comma or enclosing annotation property IRI")
+                    .await?;
+                if matches!(boundary.kind, Kind::Comma) {
+                    property = self.reserve_annotation_property(nodes).await?;
+                    continue 'item;
+                }
+                // A non-comma token ends the inner list and starts its enclosing annotation.
+                let children = frames.pop().expect("the annotation list has a frame");
+                annotation = self.annotation_payload(boundary, children).await?;
+            }
+            return Ok(annotation);
+        }
+    }
+
+    async fn reserve_annotation_property(&mut self, nodes: &mut usize) -> Result<Token, ReadError> {
+        let limit = self.axiom_operand_limit.get();
+        if *nodes == limit {
+            return Err(ReadError::AxiomOperandLimit {
+                limit,
+                offset: self.lexer.offset(),
             });
         }
+        *nodes += 1;
+        self.required("annotation property IRI").await
+    }
+
+    async fn annotation_payload(
+        &mut self,
+        property: Token,
+        annotations: Vec<Annotation>,
+    ) -> Result<ParsedAnnotation, ReadError> {
         let property = self.resolve_iri(property)?;
         let target = self.required("annotation value").await?;
         let value = match self
@@ -44,7 +100,11 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             }
             IndividualOrLiteral::Literal(literal) => AnnotationValue::Literal(literal),
         };
-        Ok((property, value))
+        Ok(ParsedAnnotation {
+            property,
+            value,
+            annotations: AxiomAnnotations::new(annotations),
+        })
     }
 
     pub(super) async fn leading_axiom_annotations(
@@ -55,15 +115,10 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         if !matches!(&token.kind, Kind::Word(word) if word == "Annotations:") {
             return Ok((AxiomAnnotations::empty(), token));
         }
-        let offset = token.offset;
-        let limit = self.axiom_operand_limit.get();
+        let mut nodes = 0;
         let mut annotations = Vec::new();
         loop {
-            if annotations.len() == limit {
-                return Err(ReadError::AxiomOperandLimit { limit, offset });
-            }
-            let (property, value) = self.annotation_item().await?;
-            annotations.push(Annotation::new(property, value));
+            annotations.push(self.annotation_item(&mut nodes).await?.into_annotation());
             let boundary = self.required(operand).await?;
             if !matches!(boundary.kind, Kind::Comma) {
                 return Ok((AxiomAnnotations::new(annotations), boundary));
