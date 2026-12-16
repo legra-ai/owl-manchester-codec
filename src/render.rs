@@ -2,8 +2,8 @@ use std::{fmt, num::NonZeroUsize};
 
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    BuiltInEntity, Cardinality, ClassExpression, DataRange, Individual, ObjectPropertyExpression,
-    OwlDatatype, OwlLiteral,
+    Axiom, BuiltInEntity, Cardinality, ClassExpression, DataRange, Individual,
+    ObjectPropertyExpression, OwlDatatype, OwlLiteral,
 };
 
 use rdf_structural_model::LiteralFacets;
@@ -71,6 +71,52 @@ pub fn render_class_expression(
 pub fn render_data_range(range: &DataRange, limits: RenderLimits) -> Result<String, RenderError> {
     let mut renderer = Renderer::new(limits, None)?;
     renderer.range(range, Context::Description, 0)?;
+    Ok(renderer.output)
+}
+
+/// Render one unannotated property assertion as an individual frame.
+///
+/// The output is `Individual: <subject>` followed by one `Facts:` entry,
+/// optionally negated. Named and scoped anonymous individuals are supported
+/// as subject and object operands. Manchester facts take a named property,
+/// so inverse object properties, annotated assertions and other axioms
+/// return `RenderError::Unsupported`. No partial output is returned on error.
+pub fn render_individual_fact(
+    axiom: &Axiom,
+    limits: RenderLimits,
+    blank_scope: Option<&Iri<String>>,
+) -> Result<String, RenderError> {
+    if !axiom.annotations().is_empty() {
+        return Err(RenderError::Unsupported);
+    }
+    let mut renderer = Renderer::new(limits, blank_scope)?;
+    match axiom {
+        Axiom::ObjectPropertyAssertion {
+            property,
+            source,
+            target,
+            ..
+        } => renderer.object_fact(false, property, source, target)?,
+        Axiom::NegativeObjectPropertyAssertion {
+            property,
+            source,
+            target,
+            ..
+        } => renderer.object_fact(true, property, source, target)?,
+        Axiom::DataPropertyAssertion {
+            property,
+            source,
+            value,
+            ..
+        } => renderer.data_fact(false, property, source, value)?,
+        Axiom::NegativeDataPropertyAssertion {
+            property,
+            source,
+            value,
+            ..
+        } => renderer.data_fact(true, property, source, value)?,
+        _ => return Err(RenderError::Unsupported),
+    }
     Ok(renderer.output)
 }
 
@@ -353,6 +399,47 @@ impl<'a> Renderer<'a> {
         }
         self.push(" ")?;
         self.range(range, Context::Primary, self.descend(depth)?)
+    }
+
+    fn fact_head(
+        &mut self,
+        negative: bool,
+        subject: &Individual,
+        property: &Iri<String>,
+    ) -> Result<(), RenderError> {
+        self.push("Individual: ")?;
+        self.individual(subject)?;
+        self.push("\n    Facts: ")?;
+        if negative {
+            self.push("not ")?;
+        }
+        self.iri(property)?;
+        self.push(" ")
+    }
+
+    fn object_fact(
+        &mut self,
+        negative: bool,
+        property: &ObjectPropertyExpression,
+        subject: &Individual,
+        object: &Individual,
+    ) -> Result<(), RenderError> {
+        let ObjectPropertyExpression::Named(property) = property else {
+            return Err(RenderError::Unsupported);
+        };
+        self.fact_head(negative, subject, property)?;
+        self.individual(object)
+    }
+
+    fn data_fact(
+        &mut self,
+        negative: bool,
+        property: &Iri<String>,
+        subject: &Individual,
+        value: &OwlLiteral,
+    ) -> Result<(), RenderError> {
+        self.fact_head(negative, subject, property)?;
+        self.literal(value)
     }
 
     fn literal(&mut self, value: &OwlLiteral) -> Result<(), RenderError> {

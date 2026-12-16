@@ -32,6 +32,10 @@ and its [SPARQL 1.0 names](https://www.w3.org/TR/2008/REC-rdf-sparql-query-20080
 a bounded UTF-8 editor field. It uses full IRIs and preserves structural
 grouping and operand occurrences. It omits the default filler for unqualified
 cardinalities. To render an anonymous individual, pass its document scope.
+`render_individual_fact` writes one unannotated positive or negative
+object or data property assertion as an `Individual:` frame with a single
+`Facts:` entry. Subjects and object targets may be named or scoped anonymous
+individuals; the reader parses the output back to the same axiom.
 Manchester data quantifiers take one property. The renderer refuses
 structural OWL data quantifiers with multiple properties.
 
