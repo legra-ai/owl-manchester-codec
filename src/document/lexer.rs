@@ -48,7 +48,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
             let offset = self.offset;
             let kind = match byte {
                 b' ' | b'\t' | b'\r' | b'\n' => {
-                    self.advance();
+                    self.skip_whitespace().await?;
                     continue;
                 }
                 b'#' => {
@@ -195,20 +195,53 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
         stop: impl Fn(u8) -> bool,
     ) -> Result<String, ReadError> {
         let mut token = Vec::new();
-        while let Some(byte) = self.peek().await? {
-            if stop(byte) {
+        while !self.eof {
+            let buffer = self.source.fill_buf().await.map_err(ReadError::Io)?;
+            if buffer.is_empty() {
+                self.eof = true;
                 break;
             }
-            if token.len() == self.limit {
+            let run = buffer
+                .iter()
+                .position(|&byte| stop(byte))
+                .unwrap_or(buffer.len());
+            if run > self.limit - token.len() {
                 return Err(ReadError::TokenLimit {
                     limit: self.limit,
                     offset,
                 });
             }
-            token.push(byte);
-            self.advance();
+            token.extend_from_slice(&buffer[..run]);
+            let stopped = run < buffer.len();
+            self.source.consume(run);
+            self.offset += run;
+            if stopped {
+                break;
+            }
         }
         String::from_utf8(token).map_err(|_| ReadError::Utf8 { offset })
+    }
+
+    /// Consume a run of whitespace bytes from the buffered input.
+    async fn skip_whitespace(&mut self) -> Result<(), ReadError> {
+        while !self.eof {
+            let buffer = self.source.fill_buf().await.map_err(ReadError::Io)?;
+            if buffer.is_empty() {
+                self.eof = true;
+                break;
+            }
+            let run = buffer
+                .iter()
+                .position(|&byte| !matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
+                .unwrap_or(buffer.len());
+            let stopped = run < buffer.len();
+            self.source.consume(run);
+            self.offset += run;
+            if stopped {
+                break;
+            }
+        }
+        Ok(())
     }
 }
 
