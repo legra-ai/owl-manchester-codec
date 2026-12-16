@@ -63,7 +63,12 @@ The reader streams declaration axioms for each named class,
 datatype, object property, data property, annotation property and individual
 frame. It emits each declaration as soon as its frame name is read.
 Flat `Annotations:` lists in named frames stream annotation assertions
-about the current entity. Annotation property frames also support
+about the current entity. Datatype frames stream an unannotated
+`EquivalentTo:` datatype definition with one range. Named datatypes work by
+default. Enable complex data ranges with `with_class_expressions`, using the
+same bounded parser as data property ranges. Frame annotations may precede
+or follow the definition.
+Annotation property frames also support
 `Domain:`, `Range:` and `SubPropertyOf:` lists with unannotated IRI operands. Object property domains and ranges
 and data property domains use class descriptions. Data property ranges
 use data ranges. These property clauses stream one axiom per operand and
