@@ -14,6 +14,7 @@ use crate::{
 };
 
 mod annotation;
+mod key;
 mod lexer;
 use lexer::{Kind, Lexer, Token};
 
@@ -73,6 +74,12 @@ pub enum ReadError {
         name: String,
         offset: usize,
     },
+    AmbiguousKeyProperty {
+        offset: usize,
+    },
+    UnresolvedKeyProperty {
+        offset: usize,
+    },
     AxiomOperandLimit {
         limit: usize,
         offset: usize,
@@ -117,6 +124,15 @@ impl fmt::Display for ReadError {
             }
             Self::UnknownPrefix { name, offset } => {
                 write!(f, "undeclared prefix {name:?} at byte {offset}")
+            }
+            Self::AmbiguousKeyProperty { offset } => {
+                write!(
+                    f,
+                    "both object and data roles confirmed for key property at byte {offset}"
+                )
+            }
+            Self::UnresolvedKeyProperty { offset } => {
+                write!(f, "unresolved key property role at byte {offset}")
             }
             Self::AxiomOperandLimit { limit, offset } => {
                 write!(
@@ -361,6 +377,9 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             ("Import:", Stage::Imports) => {
                 let token = self.required("import IRI").await?;
                 Ok(DocumentEvent::Import(self.resolve_iri(token)?))
+            }
+            ("HasKey:", Stage::Frame { entity, .. }) if entity.kind() == EntityKind::Class => {
+                self.has_key(entity.iri().clone(), offset).await
             }
             ("DisjointUnionOf:", Stage::Frame { entity, .. })
                 if entity.kind() == EntityKind::Class =>

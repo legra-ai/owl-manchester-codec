@@ -75,7 +75,11 @@ the next clause or frame keyword, or EOF establishes the operand boundary.
 `DisjointUnionOf:`, `EquivalentClasses:` and `DisjointClasses:` instead
 emit one axiom after reading the entire list. Each list needs at least two
 operands and defaults to a 256-operand budget. Override that budget with
-`with_axiom_operand_limit`. Annotated operands, other frame clauses,
+`with_axiom_operand_limit`. With the property resolver enabled, `HasKey:`
+uses that same budget and emits one axiom for a nonempty property list.
+The resolver separates named data properties from named and inverse object
+properties. Key properties are written in the document without commas.
+Annotated operands, other frame clauses,
 anonymous individual frames and other miscellaneous axioms return a typed
 unsupported error. Require the final `End` event before accepting a complete
 document.
