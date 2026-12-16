@@ -1,4 +1,4 @@
-//! Bounded parsing of OWL 2 Manchester class expressions for editors.
+//! Bounded OWL 2 Manchester class expression codecs for editors.
 
 use std::{fmt, num::NonZeroUsize};
 
@@ -8,6 +8,11 @@ use owl_structural_model::{
     StructuralModelError,
 };
 use rdf_winnow::pn::{is_pn_chars, is_pn_chars_base, is_pn_chars_u};
+
+mod render;
+pub use render::{RenderError, RenderLimits, render_class_expression};
+
+const MAX_DEPTH: usize = 32;
 
 /// Input, resolution, and recursion bounds for one editor expression.
 #[derive(Clone, Copy, Debug)]
@@ -143,7 +148,7 @@ fn parse_expression(
             limit: limits.input_bytes.get(),
         });
     }
-    if limits.depth > 32 {
+    if limits.depth > MAX_DEPTH {
         return Err(ParseError::InvalidDepth);
     }
     let mut parser = Parser {
