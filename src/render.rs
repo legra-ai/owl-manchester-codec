@@ -121,21 +121,21 @@ pub fn render_individual_fact(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Context {
+pub(crate) enum Context {
     Description,
     Conjunction,
     Primary,
     PositivePrimary,
 }
 
-struct Renderer<'a> {
+pub(crate) struct Renderer<'a> {
     output: String,
     limits: RenderLimits,
     blank_scope: Option<&'a Iri<String>>,
 }
 
 impl<'a> Renderer<'a> {
-    fn new(
+    pub(crate) fn new(
         limits: RenderLimits,
         blank_scope: Option<&'a Iri<String>>,
     ) -> Result<Self, RenderError> {
@@ -149,7 +149,11 @@ impl<'a> Renderer<'a> {
         })
     }
 
-    fn range(
+    pub(crate) fn into_output(self) -> String {
+        self.output
+    }
+
+    pub(crate) fn range(
         &mut self,
         range: &DataRange,
         context: Context,
@@ -212,7 +216,7 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    fn expression(
+    pub(crate) fn expression(
         &mut self,
         expression: &ClassExpression,
         context: Context,
@@ -442,7 +446,7 @@ impl<'a> Renderer<'a> {
         self.literal(value)
     }
 
-    fn literal(&mut self, value: &OwlLiteral) -> Result<(), RenderError> {
+    pub(crate) fn literal(&mut self, value: &OwlLiteral) -> Result<(), RenderError> {
         let metadata = value.metadata();
         self.check_iri(metadata.datatype())?;
         self.push("\"")?;
@@ -473,7 +477,7 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    fn individual(&mut self, individual: &Individual) -> Result<(), RenderError> {
+    pub(crate) fn individual(&mut self, individual: &Individual) -> Result<(), RenderError> {
         match individual {
             Individual::Named(iri) => self.iri(iri),
             Individual::Anonymous(blank) => {
@@ -490,7 +494,10 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    fn property(&mut self, property: &ObjectPropertyExpression) -> Result<(), RenderError> {
+    pub(crate) fn property(
+        &mut self,
+        property: &ObjectPropertyExpression,
+    ) -> Result<(), RenderError> {
         match property {
             ObjectPropertyExpression::Named(iri) => self.iri(iri),
             ObjectPropertyExpression::InverseOf(iri) => {
@@ -500,7 +507,7 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    fn iri(&mut self, iri: &Iri<String>) -> Result<(), RenderError> {
+    pub(crate) fn iri(&mut self, iri: &Iri<String>) -> Result<(), RenderError> {
         self.check_iri(iri)?;
         self.push("<")?;
         self.push(iri.as_str())?;
@@ -523,7 +530,7 @@ impl<'a> Renderer<'a> {
         Ok(depth + 1)
     }
 
-    fn push(&mut self, value: &str) -> Result<(), RenderError> {
+    pub(crate) fn push(&mut self, value: &str) -> Result<(), RenderError> {
         self.check_output(value.len())?;
         self.output.push_str(value);
         Ok(())

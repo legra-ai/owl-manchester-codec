@@ -18,6 +18,8 @@ mod render;
 pub use render::{
     RenderError, RenderLimits, render_class_expression, render_data_range, render_individual_fact,
 };
+mod writer;
+pub use writer::{AsyncManchesterWriter, ManchesterWriter, WriteError};
 
 const MAX_DEPTH: usize = 32;
 

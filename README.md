@@ -79,7 +79,8 @@ default. Enable complex data ranges with `with_class_expressions`, using the
 same bounded parser as data property ranges. Frame annotations may precede
 or follow the definition.
 Annotation property frames also support
-`Domain:`, `Range:` and `SubPropertyOf:` lists with IRI operands. Object property domains and ranges
+`Domain:`, `Range:` and `SubPropertyOf:` lists with IRI operands. A `Range:`
+operand may be a datatype keyword such as `integer`. Object property domains and ranges
 and data property domains use class descriptions. Data property ranges
 use data ranges. These property clauses stream one axiom per operand and
 support complex operands under the same configuration as class frames.
@@ -126,6 +127,44 @@ Lists that emit one axiom, such as `DisjointUnionOf:`, `HasKey:`,
 before their first operand and apply them to the axiom. Nested annotations
 and anonymous individual values follow the ontology annotation rules. Require the final `End` event before accepting a complete
 document.
+
+## Writing ontology documents
+
+`ManchesterWriter` writes `DocumentEvent`s to a blocking sink, and
+`AsyncManchesterWriter` writes them to a Tokio sink. Both consume the reader's
+event stream in order. Between events they keep only the open frame subject,
+so memory does not grow with the ontology. `RenderLimits::output_bytes` bounds
+the text of one event. All operands use full IRIs.
+
+The writer groups consecutive axioms by frame subject as they arrive. It does
+not reorder or buffer axioms. A declaration starts a new frame. Any other axiom
+continues the open frame when it has the same subject. Otherwise it starts a
+new frame. Binary `EquivalentClasses`, `DisjointClasses`, property
+equivalence and disjointness, and `SameIndividual` and `DifferentIndividuals`
+become clauses of the open frame when one operand is its subject. Other
+instances are written as miscellaneous axioms, which close the open frame.
+Every clause holds one operand, so each axiom keeps its own annotations.
+`DisjointUnionOf:`, `HasKey:`, `SubPropertyChain:` and miscellaneous axioms
+place their annotations before the first operand.
+
+Each frame header maps to a declaration. A stream from `ManchesterReader`
+declares every named frame, so it reads back to the same axiom multiset.
+When a frame that the stream did not declare is started, the reread document
+gains that declaration. Typed errors report forms that Manchester syntax
+cannot express: general class axioms, keys on class expressions,
+characteristics, domains and ranges of inverse properties, facts with
+inverse properties, annotated declarations, and an annotation assertion
+about an IRI without an open frame for it. Manchester syntax also has no
+base direction, so RDF 1.2 directional literals return
+`RenderError::Unsupported`. A failed render writes nothing, and the writer
+can continue. A failed sink write stops it. Prefixes, the ontology header,
+imports and ontology annotations must appear in reader order, and `finish`
+requires the `End` event.
+
+Round-trip tests read the pinned W3C Primer and Manchester quick reference
+examples, write them and read them back to the same axiom multiset. A
+coverage document does the same for all 37 OWL 2 axiom kinds. See
+[`tests/w3c/SOURCE.md`](tests/w3c/SOURCE.md).
 
 ## Standards and conformance targets
 
