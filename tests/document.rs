@@ -761,7 +761,7 @@ async fn streams_frame_annotations_and_refuses_nested_or_malformed_lists() {
     for input in [
         "Ontology: Class: <urn:C> Annotations: Annotations: <urn:meta> <urn:value> <urn:p> <urn:v>",
         "Ontology: AnnotationProperty: <urn:p> Domain: Annotations: <urn:meta> <urn:v> <urn:C>",
-        "Ontology: ObjectProperty: <urn:p> SubPropertyOf: <urn:q>",
+        "Ontology: Class: <urn:p> HasKey: <urn:q>",
     ] {
         let mut reader = ManchesterReader::new(input.as_bytes(), limits(64, 0));
         assert!(matches!(
@@ -1495,4 +1495,185 @@ async fn refuses_unfinished_annotated_and_unconfigured_property_operands() {
         Err(ReadError::DataRange { .. })
     ));
     assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+}
+
+#[tokio::test]
+async fn maps_property_frame_relations_without_losing_inverse_operands() {
+    use owl_structural_model::{
+        Axiom, Entity, ObjectPropertyExpression, SubObjectPropertyExpression,
+    };
+
+    let input = b"Ontology: ObjectProperty: <urn:p>
+        SubPropertyOf: <urn:q>, inverse <urn:r> EquivalentTo: <urn:e>
+        DisjointWith: inverse <urn:d> InverseOf: <urn:i>
+        DataProperty: <urn:dp> SubPropertyOf: <urn:q>
+        EquivalentTo: <urn:e> DisjointWith: <urn:d>, <urn:r>";
+    let mut reader = ManchesterReader::new(input.as_slice(), limits(64, 0));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Ontology(_)))
+    ));
+    let p = iri("urn:dp");
+    let object = |name| ObjectPropertyExpression::named(iri(name));
+    let inverse = |name| ObjectPropertyExpression::inverse_of(iri(name));
+    let sub = SubObjectPropertyExpression::Property(object("urn:p"));
+    for axiom in [
+        Axiom::declaration(Entity::object_property(iri("urn:p"))),
+        Axiom::sub_object_property_of(sub.clone(), object("urn:q")),
+        Axiom::sub_object_property_of(sub, inverse("urn:r")),
+        Axiom::equivalent_object_properties(vec![object("urn:p"), object("urn:e")]).unwrap(),
+        Axiom::disjoint_object_properties(vec![object("urn:p"), inverse("urn:d")]).unwrap(),
+        Axiom::inverse_object_properties(object("urn:p"), object("urn:i")),
+        Axiom::declaration(Entity::data_property(p.clone())),
+        Axiom::sub_data_property_of(p.clone(), iri("urn:q")),
+        Axiom::equivalent_data_properties(vec![p.clone(), iri("urn:e")]).unwrap(),
+        Axiom::disjoint_data_properties(vec![p.clone(), iri("urn:d")]).unwrap(),
+        Axiom::disjoint_data_properties(vec![p, iri("urn:r")]).unwrap(),
+    ] {
+        assert_eq!(
+            reader.next_event().await.unwrap(),
+            Some(DocumentEvent::Axiom(Box::new(axiom)))
+        );
+    }
+    assert_eq!(reader.next_event().await.unwrap(), Some(DocumentEvent::End));
+}
+
+#[tokio::test]
+async fn maps_all_object_characteristics_and_data_functionality() {
+    use owl_structural_model::{Axiom, Entity, ObjectPropertyExpression};
+
+    let input = b"Ontology: ObjectProperty: <urn:p>
+        Characteristics: Functional, InverseFunctional, Reflexive, Irreflexive,
+          Symmetric, Asymmetric, Transitive
+        DataProperty: <urn:q> Characteristics: Functional";
+    let mut reader = ManchesterReader::new(input.as_slice(), limits(64, 0));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Ontology(_)))
+    ));
+    let p = ObjectPropertyExpression::named(iri("urn:p"));
+    for axiom in [
+        Axiom::declaration(Entity::object_property(iri("urn:p"))),
+        Axiom::functional_object_property(p.clone()),
+        Axiom::inverse_functional_object_property(p.clone()),
+        Axiom::reflexive_object_property(p.clone()),
+        Axiom::irreflexive_object_property(p.clone()),
+        Axiom::symmetric_object_property(p.clone()),
+        Axiom::asymmetric_object_property(p.clone()),
+        Axiom::transitive_object_property(p),
+        Axiom::declaration(Entity::data_property(iri("urn:q"))),
+        Axiom::functional_data_property(iri("urn:q")),
+    ] {
+        assert_eq!(
+            reader.next_event().await.unwrap(),
+            Some(DocumentEvent::Axiom(Box::new(axiom)))
+        );
+    }
+    assert_eq!(reader.next_event().await.unwrap(), Some(DocumentEvent::End));
+}
+
+#[tokio::test]
+async fn preserves_order_and_waits_for_the_complete_chain() {
+    use owl_structural_model::{
+        Axiom, ObjectPropertyChain, ObjectPropertyExpression, SubObjectPropertyExpression,
+    };
+
+    let (mut writer, input) = duplex(256);
+    writer
+        .write_all(
+            b"Ontology: ObjectProperty: <urn:p> SubPropertyChain: <urn:a> o inverse <urn:b> o ",
+        )
+        .await
+        .unwrap();
+    let mut reader = ManchesterReader::new(input, limits(64, 0))
+        .with_axiom_operand_limit(NonZeroUsize::new(3).unwrap());
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Ontology(_)))
+    ));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Axiom(_)))
+    ));
+    let mut event = std::pin::pin!(reader.next_event());
+    poll_fn(|cx| {
+        assert!(event.as_mut().poll(cx).is_pending());
+        Poll::Ready(())
+    })
+    .await;
+    writer.write_all(b"<urn:a> Range: <urn:C>").await.unwrap();
+    let axiom = Axiom::sub_object_property_of(
+        SubObjectPropertyExpression::Chain(
+            ObjectPropertyChain::try_new(vec![
+                ObjectPropertyExpression::named(iri("urn:a")),
+                ObjectPropertyExpression::inverse_of(iri("urn:b")),
+                ObjectPropertyExpression::named(iri("urn:a")),
+            ])
+            .unwrap(),
+        ),
+        ObjectPropertyExpression::named(iri("urn:p")),
+    );
+    assert_eq!(
+        event.await.unwrap(),
+        Some(DocumentEvent::Axiom(Box::new(axiom)))
+    );
+    writer.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn refuses_partial_chains_annotated_relations_and_invalid_characteristics() {
+    for input in [
+        "Ontology: ObjectProperty: <urn:p> SubPropertyChain: <urn:a>",
+        "Ontology: ObjectProperty: <urn:p> SubPropertyChain: <urn:a> o",
+        "Ontology: ObjectProperty: <urn:p> SubPropertyChain: <urn:a>, <urn:b>",
+        "Ontology: ObjectProperty: <urn:p> Characteristics: functional",
+        "Ontology: DataProperty: <urn:p> Characteristics: InverseFunctional",
+        "Ontology: DataProperty: <urn:p> Characteristics: Functional, Functional",
+        "Ontology: DataProperty: <urn:p> SubPropertyOf: inverse <urn:q>",
+    ] {
+        let mut reader = ManchesterReader::new(input.as_bytes(), limits(64, 0));
+        assert!(matches!(
+            reader.next_event().await,
+            Ok(Some(DocumentEvent::Ontology(_)))
+        ));
+        assert!(matches!(
+            reader.next_event().await,
+            Ok(Some(DocumentEvent::Axiom(_)))
+        ));
+        assert!(
+            matches!(reader.next_event().await, Err(ReadError::Syntax { .. })),
+            "{input}"
+        );
+        assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+    }
+    let input = br#"Ontology: ObjectProperty: <urn:p> InverseOf: Annotations: rdfs:label "inverse" <urn:q>"#;
+    let mut reader = ManchesterReader::new(input.as_slice(), limits(64, 0));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Ontology(_)))
+    ));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Axiom(_)))
+    ));
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadError::Unsupported { .. })
+    ));
+
+    let input = b"Ontology: ObjectProperty: <urn:p> SubPropertyChain: <urn:a> o <urn:b> o <urn:c>";
+    let mut reader = ManchesterReader::new(input.as_slice(), limits(64, 0))
+        .with_axiom_operand_limit(NonZeroUsize::new(2).unwrap());
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Ontology(_)))
+    ));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Axiom(_)))
+    ));
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadError::AxiomOperandLimit { limit: 2, .. })
+    ));
 }

@@ -68,6 +68,11 @@ about the current entity. Annotation property frames also support
 and data property domains use class descriptions. Data property ranges
 use data ranges. These property clauses stream one axiom per operand and
 support complex operands under the same configuration as class frames.
+Object and data property frames also stream unannotated `SubPropertyOf:`,
+`EquivalentTo:`, `DisjointWith:` and `Characteristics:` clauses. Object
+property frames additionally support `InverseOf:` and ordered
+`SubPropertyChain:` clauses. Each property chain has at least two members
+and uses the same whole-axiom operand budget as class lists and keys.
 
 Class-frame `SubClassOf:`, `EquivalentTo:` and `DisjointWith:` clauses
 stream one axiom per unannotated operand. By default the reader accepts

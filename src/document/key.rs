@@ -60,14 +60,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     }
 
     async fn key_property(&mut self, token: Token) -> Result<KeyProperty, ReadError> {
-        let inverse = matches!(&token.kind, Kind::Word(word) if word == "inverse");
-        let token = if inverse {
-            self.required("inverse object property IRI").await?
-        } else {
-            token
-        };
-        let offset = token.offset;
-        let iri = self.resolve_iri(token)?;
+        let (iri, inverse, offset) = self.property_iri(token).await?;
         let resolve = &mut self
             .class_expressions
             .as_mut()
