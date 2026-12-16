@@ -1880,3 +1880,106 @@ async fn validates_individual_list_shape_scope_and_budget() {
         ));
     }
 }
+
+#[tokio::test]
+async fn streams_positive_and_negative_individual_facts() {
+    use owl_structural_model::{Axiom, Individual, ObjectPropertyExpression, OwlLiteral};
+
+    let text = b"Prefix: : <urn:ex:> Ontology: Individual: :i
+        Facts: :knows :j, not :knows :k, :age 33, not :name \"x\"^^xsd:string";
+    let mut reader = ManchesterReader::new(text.as_slice(), limits(64, 1));
+    for _ in 0..3 {
+        reader.next_event().await.unwrap().unwrap();
+    }
+    let subject = Individual::named(iri("urn:ex:i"));
+    let property = ObjectPropertyExpression::named(iri("urn:ex:knows"));
+    let age = OwlLiteral::typed(
+        "33".to_owned(),
+        iri("http://www.w3.org/2001/XMLSchema#integer"),
+    )
+    .unwrap();
+    for axiom in [
+        Axiom::object_property_assertion(
+            property.clone(),
+            subject.clone(),
+            Individual::named(iri("urn:ex:j")),
+        ),
+        Axiom::negative_object_property_assertion(
+            property,
+            subject.clone(),
+            Individual::named(iri("urn:ex:k")),
+        ),
+        Axiom::data_property_assertion(iri("urn:ex:age"), subject.clone(), age),
+        Axiom::negative_data_property_assertion(
+            iri("urn:ex:name"),
+            subject,
+            OwlLiteral::string("x".to_owned()),
+        ),
+    ] {
+        assert_eq!(
+            reader.next_event().await.unwrap(),
+            Some(DocumentEvent::Axiom(Box::new(axiom)))
+        );
+    }
+    assert_eq!(reader.next_event().await.unwrap(), Some(DocumentEvent::End));
+}
+
+#[tokio::test]
+async fn yields_a_fact_before_the_next_operand_and_stops_on_later_error() {
+    let (mut writer, input) = duplex(256);
+    writer
+        .write_all(b"Ontology: Individual: <urn:i> Facts: <urn:p> \"hello\"@en,")
+        .await
+        .unwrap();
+    let mut reader = ManchesterReader::new(input, limits(64, 0));
+    for _ in 0..2 {
+        reader.next_event().await.unwrap().unwrap();
+    }
+    {
+        let mut event = std::pin::pin!(reader.next_event());
+        poll_fn(|cx| {
+            let Poll::Ready(result) = event.as_mut().poll(cx) else {
+                panic!("reader waited for the next fact");
+            };
+            assert!(matches!(result, Ok(Some(DocumentEvent::Axiom(_)))));
+            Poll::Ready(())
+        })
+        .await;
+    }
+    writer.write_all(b"not <urn:p>").await.unwrap();
+    writer.shutdown().await.unwrap();
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadError::Syntax { .. })
+    ));
+    assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+}
+
+#[tokio::test]
+async fn refuses_unsupported_or_malformed_facts_before_emission() {
+    for fact in [
+        "Annotations: rdfs:label \"x\" <urn:p> <urn:i>",
+        "<urn:p> _:b",
+        "<urn:p> \"oversized\"@not_a_language",
+        "inverse <urn:p> <urn:i>",
+        "not not <urn:i>",
+        "<urn:p> <urn:i> <urn:j>",
+        "<urn:p> \"x\"^^ xsd:string",
+    ] {
+        let input = format!("Ontology: Individual: <urn:i> Facts: {fact}");
+        let mut reader = ManchesterReader::new(input.as_bytes(), limits(64, 0));
+        for _ in 0..2 {
+            reader.next_event().await.unwrap().unwrap();
+        }
+        let error = reader.next_event().await.unwrap_err();
+        if fact.starts_with("Annotations:") || fact.ends_with("_:b") {
+            assert!(
+                matches!(error, ReadError::Unsupported { .. }),
+                "{fact}: {error}"
+            );
+        } else {
+            assert!(matches!(error, ReadError::Syntax { .. }), "{fact}: {error}");
+        }
+        assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+    }
+}

@@ -196,6 +196,7 @@ enum FrameList {
     PropertyRelation(PropertyRelation),
     PropertyCharacteristic,
     IndividualType,
+    IndividualFact,
     IndividualRelation(IndividualRelation),
 }
 
@@ -204,6 +205,7 @@ impl FrameList {
         match (kind, word) {
             (_, "Annotations:") => Some(Self::Annotations),
             (EntityKind::NamedIndividual, "Types:") => Some(Self::IndividualType),
+            (EntityKind::NamedIndividual, "Facts:") => Some(Self::IndividualFact),
             (EntityKind::NamedIndividual, "SameAs:") => {
                 Some(Self::IndividualRelation(IndividualRelation::Same))
             }
@@ -549,6 +551,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             }
             FrameList::PropertyCharacteristic => self.property_characteristic(&entity).await?,
             FrameList::IndividualType => self.individual_type(subject).await?,
+            FrameList::IndividualFact => self.individual_fact(subject).await?,
             FrameList::IndividualRelation(relation) => {
                 self.individual_relation(relation, subject).await?
             }

@@ -6,6 +6,11 @@ use tokio::io::AsyncRead;
 use super::{DocumentEvent, Kind, ManchesterReader, ReadError, Stage, Token};
 use crate::{literal::numeric_literal, valid_local_name};
 
+pub(super) enum IriOrLiteral {
+    Iri(Iri<String>),
+    Literal(OwlLiteral),
+}
+
 impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     pub(super) async fn ontology_annotation(&mut self) -> Result<DocumentEvent, ReadError> {
         let (property, value) = self.annotation_item().await?;
@@ -29,25 +34,35 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         }
         let property = self.resolve_iri(property)?;
         let target = self.required("annotation value").await?;
-        let value = self.annotation_value(target).await?;
+        let value = match self
+            .iri_or_literal(target, "anonymous annotation value")
+            .await?
+        {
+            IriOrLiteral::Iri(iri) => AnnotationValue::Iri(iri),
+            IriOrLiteral::Literal(literal) => AnnotationValue::Literal(literal),
+        };
         Ok((property, value))
     }
 
-    async fn annotation_value(&mut self, token: Token) -> Result<AnnotationValue, ReadError> {
+    pub(super) async fn iri_or_literal(
+        &mut self,
+        token: Token,
+        anonymous_keyword: &'static str,
+    ) -> Result<IriOrLiteral, ReadError> {
         let offset = token.offset;
         let literal = match token.kind {
             Kind::Quoted(lexical) => self.quoted_literal(lexical).await?,
             Kind::Word(ref word) if let Some(literal) = numeric_literal(word) => literal,
             Kind::Word(ref word) if word.strip_prefix("_:").is_some_and(valid_local_name) => {
                 return Err(ReadError::Unsupported {
-                    keyword: "anonymous annotation value".to_owned(),
+                    keyword: anonymous_keyword.to_owned(),
                     offset,
                 });
             }
-            _ => return self.resolve_iri(token).map(AnnotationValue::Iri),
+            _ => return self.resolve_iri(token).map(IriOrLiteral::Iri),
         };
         self.check_iri_limit(literal.metadata().datatype().as_str().len(), offset)?;
-        Ok(AnnotationValue::Literal(literal))
+        Ok(IriOrLiteral::Literal(literal))
     }
 
     async fn quoted_literal(&mut self, lexical: String) -> Result<OwlLiteral, ReadError> {
