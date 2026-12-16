@@ -182,6 +182,7 @@ enum Stage {
     Frame {
         entity: Entity,
         next: Option<FrameList>,
+        datatype_defined: bool,
     },
     Miscellaneous,
     Done,
@@ -401,6 +402,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         if let Stage::Frame {
             entity,
             next: Some(clause),
+            ..
         } = &self.stage
         {
             return self.frame_item(*clause, entity.clone()).await;
@@ -434,6 +436,22 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 if entity.kind() == EntityKind::ObjectProperty =>
             {
                 self.property_chain(entity.iri().clone(), offset).await
+            }
+            (
+                "EquivalentTo:",
+                Stage::Frame {
+                    entity,
+                    datatype_defined,
+                    ..
+                },
+            ) if entity.kind() == EntityKind::Datatype => {
+                if *datatype_defined {
+                    return Err(ReadError::Syntax {
+                        expected: "at most one EquivalentTo: clause per datatype frame",
+                        offset,
+                    });
+                }
+                self.datatype_definition(entity.iri().clone()).await
             }
             ("HasKey:", Stage::Frame { entity, .. }) if entity.kind() == EntityKind::Class => {
                 self.has_key(entity.iri().clone(), offset).await
@@ -523,6 +541,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         self.stage = Stage::Frame {
             entity: entity.clone(),
             next: None,
+            datatype_defined: false,
         };
         Ok(DocumentEvent::Axiom(Box::new(Axiom::declaration(entity))))
     }
@@ -567,7 +586,10 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             }
         };
         let next = self.list_continues(boundary, kind)?.then_some(list);
-        self.stage = Stage::Frame { entity, next };
+        let Stage::Frame { next: pending, .. } = &mut self.stage else {
+            unreachable!("frame item requires an active frame");
+        };
+        *pending = next;
         Ok(DocumentEvent::Axiom(Box::new(axiom)))
     }
 

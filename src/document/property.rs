@@ -5,7 +5,9 @@ use owl_structural_model::{
 };
 use tokio::io::AsyncRead;
 
-use super::{DocumentEvent, Kind, ManchesterReader, ReadError, Token, resolve_document_name};
+use super::{
+    DocumentEvent, Kind, ManchesterReader, ReadError, Stage, Token, resolve_document_name,
+};
 use crate::parse_data_range;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -47,7 +49,9 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             ObjectRange => ("Range:", EntityKind::ObjectProperty),
             DataDomain => ("Domain:", EntityKind::DataProperty),
             DataRange => {
-                let (range, boundary) = self.data_range_operand().await?;
+                let (range, boundary) = self
+                    .data_range_operand("Range:", EntityKind::DataProperty)
+                    .await?;
                 return Ok((Axiom::data_property_range(subject, range), boundary));
             }
         };
@@ -256,11 +260,39 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         Ok((self.resolve_iri(token)?, inverse, offset))
     }
 
-    async fn data_range_operand(&mut self) -> Result<(DataRange, Option<Token>), ReadError> {
-        const KEYWORD: &str = "Range:";
+    pub(super) async fn datatype_definition(
+        &mut self,
+        datatype: Iri<String>,
+    ) -> Result<DocumentEvent, ReadError> {
+        let kind = EntityKind::Datatype;
+        let (range, boundary) = self.data_range_operand("EquivalentTo:", kind).await?;
+        let boundary_offset = boundary.as_ref().map(|token| token.offset);
+        if self.list_continues(boundary, Some(kind))? {
+            return Err(ReadError::Syntax {
+                expected: "one data range for the datatype definition",
+                offset: boundary_offset.expect("a list continuation has a comma"),
+            });
+        }
+        let Stage::Frame {
+            datatype_defined, ..
+        } = &mut self.stage
+        else {
+            unreachable!("datatype definition requires an active frame");
+        };
+        *datatype_defined = true;
+        Ok(DocumentEvent::Axiom(Box::new(Axiom::datatype_definition(
+            datatype, range,
+        ))))
+    }
+
+    async fn data_range_operand(
+        &mut self,
+        keyword: &'static str,
+        frame: EntityKind,
+    ) -> Result<(DataRange, Option<Token>), ReadError> {
         if self.class_expressions.is_some() {
             let (operand, limits) = self
-                .capture_expression_operand(KEYWORD, Some(EntityKind::DataProperty))
+                .capture_expression_operand(keyword, Some(frame))
                 .await?;
             let range = parse_data_range(&operand.source, limits, |name, _| {
                 resolve_document_name(&self.prefixes, name)
@@ -277,7 +309,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             || matches!(&token.kind, Kind::Word(word) if matches!(word.as_str(), "not" | "Annotations:"))
         {
             return Err(ReadError::Unsupported {
-                keyword: KEYWORD.to_owned(),
+                keyword: keyword.to_owned(),
                 offset: token.offset,
             });
         }
@@ -288,7 +320,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 || matches!(&token.kind, Kind::Word(word) if matches!(word.as_str(), "and" | "or")))
         {
             return Err(ReadError::Unsupported {
-                keyword: KEYWORD.to_owned(),
+                keyword: keyword.to_owned(),
                 offset: token.offset,
             });
         }
