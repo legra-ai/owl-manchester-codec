@@ -1,6 +1,6 @@
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    Axiom, ClassExpression, EntityKind, KeyProperties, ObjectPropertyExpression,
+    Axiom, AxiomAnnotations, ClassExpression, EntityKind, KeyProperties, ObjectPropertyExpression,
 };
 use tokio::io::AsyncRead;
 
@@ -23,14 +23,13 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         let limit = self.axiom_operand_limit.get();
         let mut objects = Vec::new();
         let mut data = Vec::new();
+        let mut annotations = AxiomAnnotations::empty();
         while let Some(token) = self.lexer.next().await? {
             let count = objects.len() + data.len();
             if let Kind::Word(word) = &token.kind {
-                if count == 0 && word == "Annotations:" {
-                    return Err(ReadError::Unsupported {
-                        keyword: "annotated HasKey:".to_owned(),
-                        offset: token.offset,
-                    });
+                if count == 0 && annotations.is_empty() && word == "Annotations:" {
+                    annotations = self.operand_annotation_list().await?;
+                    continue;
                 }
                 if ontology_body(word) || frame_clause(EntityKind::Class, word) {
                     self.lookahead = Some(token);
@@ -53,13 +52,12 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         }
         let properties = KeyProperties::try_new(objects, data)
             .expect("a checked HasKey list contains at least one property");
-        Ok(DocumentEvent::Axiom(Box::new(Axiom::has_key(
-            ClassExpression::named(class),
-            properties,
-        ))))
+        Ok(DocumentEvent::Axiom(Box::new(
+            Axiom::has_key(ClassExpression::named(class), properties).with_annotations(annotations),
+        )))
     }
 
-    async fn key_property(&mut self, token: Token) -> Result<KeyProperty, ReadError> {
+    pub(super) async fn key_property(&mut self, token: Token) -> Result<KeyProperty, ReadError> {
         let (iri, inverse, offset) = self.property_iri(token).await?;
         let resolve = &mut self
             .class_expressions
@@ -76,13 +74,13 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 ObjectPropertyExpression::named(iri)
             })),
             (false, true) => Ok(KeyProperty::Data(iri)),
-            (true, true) => Err(ReadError::AmbiguousKeyProperty { offset }),
-            (false, false) => Err(ReadError::UnresolvedKeyProperty { offset }),
+            (true, true) => Err(ReadError::AmbiguousPropertyRole { offset }),
+            (false, false) => Err(ReadError::UnresolvedPropertyRole { offset }),
         }
     }
 }
 
-enum KeyProperty {
+pub(super) enum KeyProperty {
     Object(ObjectPropertyExpression),
     Data(Iri<String>),
 }

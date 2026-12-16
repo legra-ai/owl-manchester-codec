@@ -1,8 +1,11 @@
-use owl_structural_model::{Axiom, BlankNodeId, EntityKind, Individual, ObjectPropertyExpression};
+use owl_structural_model::{
+    Axiom, AxiomAnnotations, BlankNodeId, EntityKind, Individual, ObjectPropertyExpression,
+};
 use tokio::io::AsyncRead;
 
 use super::{
-    DocumentEvent, Kind, ManchesterReader, ReadError, Stage, Token, annotation::IndividualOrLiteral,
+    DocumentEvent, Kind, ManchesterReader, ReadError, Stage, Token,
+    annotation::IndividualOrLiteral, operand::AnnotatedClass, unannotated_list_operand,
 };
 use crate::valid_local_name;
 
@@ -35,10 +38,17 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         &mut self,
         subject: Individual,
     ) -> Result<(Axiom, Option<Token>), ReadError> {
-        let (class, boundary) = self
+        let AnnotatedClass {
+            annotations,
+            class,
+            boundary,
+        } = self
             .class_operand("Types:", Some(EntityKind::NamedIndividual))
             .await?;
-        Ok((Axiom::class_assertion(class, subject), boundary))
+        Ok((
+            Axiom::class_assertion(class, subject).with_annotations(annotations),
+            boundary,
+        ))
     }
 
     pub(super) async fn individual_fact(
@@ -88,9 +98,14 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         relation: IndividualRelation,
         subject: Individual,
     ) -> Result<(Axiom, Option<Token>), ReadError> {
-        let operand = self.individual_operand().await?;
+        let (annotations, operand) = self.individual_operand().await?;
         let boundary = self.lexer.next().await?;
-        Ok((relation.axiom(vec![subject, operand]), boundary))
+        Ok((
+            relation
+                .axiom(vec![subject, operand])
+                .with_annotations(annotations),
+            boundary,
+        ))
     }
 
     pub(super) async fn whole_individual_relation(
@@ -100,11 +115,19 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     ) -> Result<DocumentEvent, ReadError> {
         let limit = self.axiom_operand_limit.get();
         let mut operands = Vec::new();
+        let mut axiom_annotations = AxiomAnnotations::empty();
         loop {
             if operands.len() == limit {
                 return Err(ReadError::AxiomOperandLimit { limit, offset });
             }
-            operands.push(self.individual_operand().await?);
+            let start = self.lexer.offset();
+            let (annotations, operand) = self.individual_operand().await?;
+            if operands.is_empty() {
+                axiom_annotations = annotations;
+            } else {
+                unannotated_list_operand(&annotations, start)?;
+            }
+            operands.push(operand);
             let boundary = self.lexer.next().await?;
             if !self.list_continues(boundary, None)? {
                 break;
@@ -117,20 +140,15 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             });
         }
         self.stage = Stage::Miscellaneous;
-        Ok(DocumentEvent::Axiom(Box::new(relation.axiom(operands))))
+        Ok(DocumentEvent::Axiom(Box::new(
+            relation.axiom(operands).with_annotations(axiom_annotations),
+        )))
     }
 
-    async fn individual_operand(&mut self) -> Result<Individual, ReadError> {
-        let token = self.required("individual operand").await?;
-        if let Kind::Word(word) = &token.kind
-            && word == "Annotations:"
-        {
-            return Err(ReadError::Unsupported {
-                keyword: word.clone(),
-                offset: token.offset,
-            });
-        }
-        self.resolve_individual(token, "anonymous relation individual")
+    async fn individual_operand(&mut self) -> Result<(AxiomAnnotations, Individual), ReadError> {
+        let (annotations, token) = self.annotated_token("individual operand").await?;
+        let individual = self.resolve_individual(token, "anonymous relation individual")?;
+        Ok((annotations, individual))
     }
 
     pub(super) fn resolve_individual(

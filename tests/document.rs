@@ -437,7 +437,6 @@ async fn refuses_complex_or_annotated_operands_without_emitting_a_weaker_axiom()
         "Ontology: Class: <urn:C> EquivalentTo: (<urn:B>)",
         "Ontology: Class: <urn:C> EquivalentTo: {<urn:B>}",
         "Ontology: Class: <urn:C> EquivalentTo: not <urn:B>",
-        "Ontology: Class: <urn:C> DisjointWith: Annotations: rdfs:label \"comment\" <urn:B>",
     ] {
         let mut reader = ManchesterReader::new(input.as_bytes(), limits(64, 0));
         assert!(matches!(
@@ -757,10 +756,7 @@ async fn streams_frame_annotations_and_refuses_unsupported_or_malformed_lists() 
         Err(ReadError::Syntax { .. })
     ));
 
-    for input in [
-        "Ontology: AnnotationProperty: <urn:p> Domain: Annotations: <urn:meta> <urn:v> <urn:C>",
-        "Ontology: Class: <urn:p> HasKey: <urn:q>",
-    ] {
+    for input in ["Ontology: Class: <urn:p> HasKey: <urn:q>"] {
         let mut reader = ManchesterReader::new(input.as_bytes(), limits(64, 0));
         assert!(matches!(
             reader.next_event().await,
@@ -1095,17 +1091,6 @@ async fn whole_class_lists_check_arity_budget_annotations_and_frame_boundaries()
     ));
     assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
 
-    let input = br#"Ontology: EquivalentClasses: Annotations: rdfs:label "a" <urn:A>, <urn:B>"#;
-    let mut reader = ManchesterReader::new(input.as_slice(), limits(64, 0));
-    assert!(matches!(
-        reader.next_event().await,
-        Ok(Some(DocumentEvent::Ontology(_)))
-    ));
-    assert!(matches!(
-        reader.next_event().await,
-        Err(ReadError::Unsupported { .. })
-    ));
-
     let input = b"Ontology: Class: <urn:C> DisjointClasses: <urn:A>, <urn:B> SubClassOf: <urn:D>";
     let mut reader = ManchesterReader::new(input.as_slice(), limits(64, 0));
     assert!(matches!(
@@ -1282,7 +1267,7 @@ async fn has_key_resolves_iris_without_guessing_or_accepting_inverse_data_proper
     ));
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadError::AmbiguousKeyProperty { offset: 33 })
+        Err(ReadError::AmbiguousPropertyRole { offset: 33 })
     ));
 
     for input in [
@@ -1302,30 +1287,11 @@ async fn has_key_resolves_iris_without_guessing_or_accepting_inverse_data_proper
         assert!(
             matches!(
                 reader.next_event().await,
-                Err(ReadError::UnresolvedKeyProperty { .. })
+                Err(ReadError::UnresolvedPropertyRole { .. })
             ),
             "{input}"
         );
     }
-
-    let input = br#"Ontology: Class: <urn:C> HasKey: Annotations: rdfs:label "key" <urn:ex:age>"#;
-    let mut reader = ManchesterReader::new(input.as_slice(), limits(64, 0)).with_class_expressions(
-        class_limits(128, 8),
-        None,
-        property_role,
-    );
-    assert!(matches!(
-        reader.next_event().await,
-        Ok(Some(DocumentEvent::Ontology(_)))
-    ));
-    assert!(matches!(
-        reader.next_event().await,
-        Ok(Some(DocumentEvent::Axiom(_)))
-    ));
-    assert!(matches!(
-        reader.next_event().await,
-        Err(ReadError::Unsupported { .. })
-    ));
 }
 
 #[tokio::test]
@@ -1452,7 +1418,6 @@ async fn streams_complex_property_operands_without_waiting_for_later_operands() 
 #[tokio::test]
 async fn refuses_unfinished_annotated_and_unconfigured_property_operands() {
     for input in [
-        "Ontology: ObjectProperty: <urn:p> Domain: Annotations: rdfs:label \"l\" <urn:C>",
         "Ontology: ObjectProperty: <urn:p> Range: <urn:A> or <urn:B>",
         "Ontology: DataProperty: <urn:p> Range: integer[>= 1]",
     ] {
@@ -1644,21 +1609,6 @@ async fn refuses_partial_chains_annotated_relations_and_invalid_characteristics(
         );
         assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
     }
-    let input = br#"Ontology: ObjectProperty: <urn:p> InverseOf: Annotations: rdfs:label "inverse" <urn:q>"#;
-    let mut reader = ManchesterReader::new(input.as_slice(), limits(64, 0));
-    assert!(matches!(
-        reader.next_event().await,
-        Ok(Some(DocumentEvent::Ontology(_)))
-    ));
-    assert!(matches!(
-        reader.next_event().await,
-        Ok(Some(DocumentEvent::Axiom(_)))
-    ));
-    assert!(matches!(
-        reader.next_event().await,
-        Err(ReadError::Unsupported { .. })
-    ));
-
     let input = b"Ontology: ObjectProperty: <urn:p> SubPropertyChain: <urn:a> o <urn:b> o <urn:c>";
     let mut reader = ManchesterReader::new(input.as_slice(), limits(64, 0))
         .with_axiom_operand_limit(NonZeroUsize::new(2).unwrap());
@@ -1857,10 +1807,7 @@ async fn validates_individual_list_shape_scope_and_budget() {
         Err(ReadError::AxiomOperandLimit { limit: 2, .. })
     ));
     assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
-    for input in [
-        "Ontology: SameIndividual: <urn:a>, _:b",
-        "Ontology: Individual: <urn:a> DifferentFrom: Annotations: rdfs:label \"x\" <urn:b>",
-    ] {
+    for input in ["Ontology: SameIndividual: <urn:a>, _:b"] {
         let mut reader = ManchesterReader::new(input.as_bytes(), limits(64, 0));
         assert!(matches!(
             reader.next_event().await,
@@ -2156,11 +2103,8 @@ async fn datatype_definition_refuses_multiple_ranges_and_duplicate_clauses() {
 }
 
 #[tokio::test]
-async fn datatype_definition_refuses_unconfigured_complex_and_annotated_operands() {
-    for operand in [
-        "integer and decimal",
-        "Annotations: rdfs:label \"x\" integer",
-    ] {
+async fn datatype_definition_refuses_unconfigured_complex_operands() {
+    for operand in ["integer and decimal"] {
         let input = format!("Ontology: Datatype: <urn:d> EquivalentTo: {operand}");
         let mut reader = ManchesterReader::new(input.as_bytes(), limits(128, 0));
         reader.next_event().await.unwrap();
