@@ -3,7 +3,8 @@
 //! horned-pest (pest reader).
 //!
 //! Run with `cargo bench --bench comparison`. `BENCH_CLASSES` sets the size
-//! of the generated ontology. `BENCH_SUBJECT=<index>` runs only that
+//! of the generated ontology; without `--bench`, as under `cargo test`, a
+//! small corpus runs as a smoke test. `BENCH_SUBJECT=<index>` runs only that
 //! subject repeatedly, for a profiler.
 
 mod corpus;

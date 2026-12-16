@@ -8,6 +8,9 @@ pub struct Corpus {
 
 impl Corpus {
     const DEFAULT_CLASSES: usize = 20_000;
+    /// The size used when `cargo test --all-targets` runs the benchmark
+    /// without `--bench`, as a smoke test.
+    const SMOKE_CLASSES: usize = 50;
     const OBJECT_PROPERTIES: usize = 32;
     const DATA_PROPERTIES: usize = 16;
 
@@ -15,7 +18,11 @@ impl Corpus {
         let classes = std::env::var("BENCH_CLASSES")
             .ok()
             .and_then(|value| value.parse().ok())
-            .unwrap_or(Self::DEFAULT_CLASSES);
+            .unwrap_or(if std::env::args().any(|arg| arg == "--bench") {
+                Self::DEFAULT_CLASSES
+            } else {
+                Self::SMOKE_CLASSES
+            });
         Self::generate(classes)
     }
 
