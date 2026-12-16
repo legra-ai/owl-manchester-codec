@@ -1928,7 +1928,7 @@ async fn streams_positive_and_negative_individual_facts() {
 async fn yields_a_fact_before_the_next_operand_and_stops_on_later_error() {
     let (mut writer, input) = duplex(256);
     writer
-        .write_all(b"Ontology: Individual: <urn:i> Facts: <urn:p> \"hello\"@en,")
+        .write_all(b"Ontology: Individual: <urn:i> Facts: Annotations: rdfs:label \"meta\" <urn:p> \"hello\"@en,")
         .await
         .unwrap();
     let mut reader = ManchesterReader::new(input, limits(64, 0));
@@ -1958,7 +1958,7 @@ async fn yields_a_fact_before_the_next_operand_and_stops_on_later_error() {
 #[tokio::test]
 async fn refuses_unsupported_or_malformed_facts_before_emission() {
     for fact in [
-        "Annotations: rdfs:label \"x\" <urn:p> <urn:i>",
+        "Annotations: Annotations: rdfs:label \"x\" <urn:p> <urn:i>",
         "<urn:p> _:b",
         "<urn:p> \"oversized\"@not_a_language",
         "inverse <urn:p> <urn:i>",
@@ -1982,4 +1982,80 @@ async fn refuses_unsupported_or_malformed_facts_before_emission() {
         }
         assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
     }
+}
+
+#[tokio::test]
+async fn manchester_facts_attach_annotations_to_each_axiom() {
+    use owl_structural_model::{
+        Annotation, AnnotationValue, Axiom, AxiomAnnotations, Individual, ObjectPropertyExpression,
+        OwlLiteral,
+    };
+
+    let text = br#"Ontology: Individual: <urn:i>
+        Facts: Annotations: rdfs:label "first"@en, rdfs:seeAlso <urn:source>
+               <urn:knows> <urn:j>,
+               Annotations: rdfs:label "second" not <urn:name> "x",
+               <urn:knows> <urn:k>"#;
+    let mut reader = ManchesterReader::new(text.as_slice(), limits(128, 0))
+        .with_axiom_operand_limit(NonZeroUsize::new(2).unwrap());
+    for _ in 0..2 {
+        reader.next_event().await.unwrap().unwrap();
+    }
+    let subject = Individual::named(iri("urn:i"));
+    let property = ObjectPropertyExpression::named(iri("urn:knows"));
+    let expected = [
+        Axiom::object_property_assertion(
+            property.clone(),
+            subject.clone(),
+            Individual::named(iri("urn:j")),
+        )
+        .with_annotations(AxiomAnnotations::new(vec![
+            Annotation::new(
+                iri("http://www.w3.org/2000/01/rdf-schema#label"),
+                AnnotationValue::Literal(OwlLiteral::language_tagged(
+                    "first",
+                    rdf_structural_model::LanguageTag::try_new("en".to_owned()).unwrap(),
+                )),
+            ),
+            Annotation::new(
+                iri("http://www.w3.org/2000/01/rdf-schema#seeAlso"),
+                AnnotationValue::Iri(iri("urn:source")),
+            ),
+        ])),
+        Axiom::negative_data_property_assertion(
+            iri("urn:name"),
+            subject.clone(),
+            OwlLiteral::string("x"),
+        )
+        .with_annotations(AxiomAnnotations::new(vec![Annotation::new(
+            iri("http://www.w3.org/2000/01/rdf-schema#label"),
+            AnnotationValue::Literal(OwlLiteral::string("second")),
+        )])),
+        Axiom::object_property_assertion(property, subject, Individual::named(iri("urn:k"))),
+    ];
+    for axiom in expected {
+        assert_eq!(
+            reader.next_event().await.unwrap(),
+            Some(DocumentEvent::Axiom(Box::new(axiom)))
+        );
+    }
+    assert_eq!(reader.next_event().await.unwrap(), Some(DocumentEvent::End));
+}
+
+#[tokio::test]
+async fn fact_annotation_limit_stops_before_reading_the_next_annotation() {
+    let (mut sender, input) = duplex(256);
+    sender
+        .write_all(br#"Ontology: Individual: <urn:i> Facts: Annotations: rdfs:label "first","#)
+        .await
+        .unwrap();
+    let mut reader = ManchesterReader::new(input, limits(128, 0))
+        .with_axiom_operand_limit(NonZeroUsize::new(1).unwrap());
+    for _ in 0..2 {
+        reader.next_event().await.unwrap().unwrap();
+    }
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadError::AxiomOperandLimit { limit: 1, .. })
+    ));
 }

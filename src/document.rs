@@ -373,9 +373,9 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         self
     }
 
-    /// Set the maximum number of operands collected for one whole-list axiom.
+    /// Limit operands collected for a whole-list axiom or annotations on one fact.
     ///
-    /// This does not limit clauses that emit a separate axiom for each item.
+    /// Clauses that emit an axiom for each item may contain more items.
     pub fn with_axiom_operand_limit(mut self, limit: NonZeroUsize) -> Self {
         self.axiom_operand_limit = limit;
         self
