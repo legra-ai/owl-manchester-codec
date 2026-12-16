@@ -64,7 +64,11 @@ datatype, object property, data property, annotation property and individual
 frame. It emits each declaration as soon as its frame name is read.
 Flat `Annotations:` lists in named frames stream annotation assertions
 about the current entity. Annotation property frames also support
-`Domain:`, `Range:` and `SubPropertyOf:` lists with unannotated IRI operands.
+`Domain:`, `Range:` and `SubPropertyOf:` lists with unannotated IRI operands. Object property domains and ranges
+and data property domains use class descriptions. Data property ranges
+use data ranges. These property clauses stream one axiom per operand and
+support complex operands under the same configuration as class frames.
+
 Class-frame `SubClassOf:`, `EquivalentTo:` and `DisjointWith:` clauses
 stream one axiom per unannotated operand. By default the reader accepts
 named operands. Enable complex operands with `with_class_expressions`,
