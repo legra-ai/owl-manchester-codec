@@ -108,10 +108,6 @@ fn refuses_wrong_grammar_and_unimplemented_forms() {
             "{source}"
         );
     }
-    assert!(matches!(
-        parse_data_range("integer[>= 1]", limits(8), resolve),
-        Err(ParseError::Unsupported { .. })
-    ));
 }
 
 #[test]
@@ -259,4 +255,139 @@ fn rejects_malformed_literals_before_exposing_a_range() {
             "{source}"
         );
     }
+}
+
+#[test]
+fn preserves_the_w3c_bound_and_named_facet_mappings() {
+    use owl_manchester_codec::{RenderLimits, render_data_range};
+    use owl_structural_model::ConstrainingFacet::*;
+
+    let mut parse_limit = limits(4);
+    parse_limit.input_bytes = NonZeroUsize::new(1024).unwrap();
+    for (source, datatype_iri, facets) in [
+        (
+            "integer[>=-1, < +99, > 0, <= +001]",
+            OwlDatatype::Integer.as_str(),
+            vec![
+                (MinInclusive, "-1"),
+                (MaxExclusive, "+99"),
+                (MinExclusive, "0"),
+                (MaxInclusive, "+001"),
+            ],
+        ),
+        (
+            r#"string[length 2, minLength 1, maxLength 5, pattern "a\"b"]"#,
+            OwlDatatype::String.as_str(),
+            vec![
+                (Length, "2"),
+                (MinLength, "1"),
+                (MaxLength, "5"),
+                (Pattern, "a\"b"),
+            ],
+        ),
+        (
+            r#"rdf:PlainLiteral[langRange "en-*"]"#,
+            OwlDatatype::PlainLiteral.as_str(),
+            vec![(LangRange, "en-*")],
+        ),
+    ] {
+        let data = parse_data_range(source, parse_limit, resolve).unwrap();
+        let DataRange::DatatypeRestriction {
+            datatype,
+            restrictions,
+        } = &data
+        else {
+            panic!("expected datatype restriction");
+        };
+        assert_eq!(datatype.as_str(), datatype_iri);
+        let pairs: Vec<_> = restrictions
+            .iter()
+            .map(|restriction| (restriction.facet().as_str(), restriction.value().lexical()))
+            .collect();
+        assert_eq!(
+            pairs,
+            facets
+                .into_iter()
+                .map(|(facet, value)| (facet.as_str(), value))
+                .collect::<Vec<_>>()
+        );
+        let rendered = render_data_range(
+            &data,
+            RenderLimits {
+                output_bytes: parse_limit.input_bytes,
+                iri_bytes: parse_limit.iri_bytes,
+                depth: 0,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            parse_data_range(&rendered, parse_limit, resolve).unwrap(),
+            data
+        );
+    }
+}
+
+#[test]
+fn datatype_facets_can_be_grouped_with_other_data_ranges() {
+    let range = parse_data_range(
+        "not (integer[>= 10] and {0, 1}) or string",
+        limits(2),
+        resolve,
+    )
+    .unwrap();
+    let DataRange::DataUnionOf(operands) = range else {
+        panic!("expected union");
+    };
+    let DataRange::DataComplementOf(inner) = &operands[0] else {
+        panic!("expected complemented conjunction");
+    };
+    let DataRange::DataIntersectionOf(conjunction) = inner.as_ref() else {
+        panic!("expected conjunction");
+    };
+    assert!(matches!(
+        conjunction[0],
+        DataRange::DatatypeRestriction { .. }
+    ));
+}
+
+#[test]
+fn fails_closed_on_invalid_facet_syntax_and_unrepresentable_facet_iris() {
+    use owl_manchester_codec::{RenderError, RenderLimits, render_data_range};
+    use owl_structural_model::{FacetRestriction, OwlLiteral};
+    for source in [
+        "integer[]",
+        "integer[<=]",
+        "integer[< 1,]",
+        "integer[>= 1",
+        "integer[< 1 > 0]",
+        "integer[=< 1]",
+        "integer[xsd:minInclusive 1]",
+        "integer[totalDigits 1]",
+        "integer[< ex:A]",
+        "integer[>= 1][<= 2]",
+    ] {
+        assert!(
+            parse_data_range(source, limits(4), resolve).is_err(),
+            "{source}"
+        );
+    }
+    let data = DataRange::datatype_restriction(
+        iri(OwlDatatype::Integer.as_str()),
+        vec![FacetRestriction::new(
+            iri("urn:unrepresentable"),
+            OwlLiteral::string("value"),
+        )],
+    )
+    .unwrap();
+    assert_eq!(
+        render_data_range(
+            &data,
+            RenderLimits {
+                output_bytes: limits(0).input_bytes,
+                iri_bytes: limits(0).iri_bytes,
+                depth: 0,
+            }
+        ),
+        Err(RenderError::Unsupported)
+    );
 }

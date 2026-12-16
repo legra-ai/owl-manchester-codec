@@ -36,9 +36,11 @@ typed, language-tagged and numeric literals. The renderer preserves their
 lexical values and writes numeric values as typed literals. The parser expands
 `integer`, `decimal`, `float` and `string` to
 their fixed XSD IRIs and asks the resolver to confirm `NameRole::Datatype`.
-The renderer writes full IRIs. Datatype facets, data property restrictions in
-class expressions and full ontology documents
-remain ahead.
+The renderer writes full IRIs. Bracketed datatype restrictions support all
+nine Manchester facet spellings and preserve their exact literal values.
+Facet applicability and lexical or value-space validation belong to OWL
+validation. Data property restrictions in class expressions and full
+ontology documents remain ahead.
 
 ## Standards and conformance targets
 

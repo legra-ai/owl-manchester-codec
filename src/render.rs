@@ -8,7 +8,7 @@ use owl_structural_model::{
 
 use rdf_structural_model::LiteralFacets;
 
-use crate::{MAX_DEPTH, valid_local_name};
+use crate::{MAX_DEPTH, data_range::facet_spelling, valid_local_name};
 
 /// Bounds for one rendered UTF-8 editor field.
 #[derive(Clone, Copy, Debug)]
@@ -67,7 +67,7 @@ pub fn render_class_expression(
 /// Render a named datatype or Boolean combination as one bounded editor field.
 ///
 /// Full IRIs and grammar-required groups preserve datatype identity and
-/// grouping. Literal enumerations are supported. Facets are unsupported.
+/// grouping. Literal enumerations and Manchester datatype facets are supported.
 pub fn render_data_range(range: &DataRange, limits: RenderLimits) -> Result<String, RenderError> {
     let mut renderer = Renderer::new(limits, None)?;
     renderer.range(range, Context::Description, 0)?;
@@ -144,7 +144,25 @@ impl<'a> Renderer<'a> {
                 }
                 self.push("}")
             }
-            DatatypeRestriction { .. } => Err(RenderError::Unsupported),
+            DatatypeRestriction {
+                datatype,
+                restrictions,
+            } => {
+                self.iri(datatype)?;
+                self.push("[")?;
+                for (index, restriction) in restrictions.iter().enumerate() {
+                    if index != 0 {
+                        self.push(", ")?;
+                    }
+                    let spelling =
+                        facet_spelling(restriction.facet()).ok_or(RenderError::Unsupported)?;
+                    self.check_iri(restriction.facet())?;
+                    self.push(spelling)?;
+                    self.push(" ")?;
+                    self.literal(restriction.value())?;
+                }
+                self.push("]")
+            }
         }
     }
 

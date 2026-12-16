@@ -1,5 +1,5 @@
 use iri_rfc3987::Iri;
-use owl_structural_model::{DataRange, OwlDatatype};
+use owl_structural_model::{ConstrainingFacet, DataRange, FacetRestriction, OwlDatatype};
 
 use crate::{Kind, Limits, Name, NameRole, ParseError, Parser, Token, reserved};
 
@@ -7,7 +7,9 @@ use crate::{Kind, Limits, Name, NameRole, ParseError, Parser, Token, reserved};
 ///
 /// This accepts named datatypes and their Boolean combinations. The resolver
 /// confirms the datatype role, including for full IRIs and the four fixed
-/// datatype keywords. Literal enumerations are supported. Facets are unsupported.
+/// datatype keywords. Literal enumerations and datatype restrictions are
+/// represented structurally. Facet applicability and value checks belong
+/// to OWL validation.
 pub fn parse_data_range(
     input: &str,
     limits: Limits,
@@ -73,7 +75,16 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
                 Ok(range)
             }
             Kind::OpenEnumeration => self.data_enumeration(),
-            _ => self.datatype(token).map(DataRange::datatype),
+            _ => {
+                let datatype = self.datatype(token)?;
+                let next = self.skip_space();
+                if self.input.as_bytes().get(next) == Some(&b'[') {
+                    self.cursor = next + 1;
+                    self.datatype_restriction(datatype)
+                } else {
+                    Ok(DataRange::datatype(datatype))
+                }
+            }
         }
     }
 
@@ -95,6 +106,72 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
                 }
             }
         }
+    }
+
+    fn datatype_restriction(&mut self, datatype: Iri<String>) -> Result<DataRange, ParseError> {
+        let mut restrictions = Vec::new();
+        loop {
+            let facet = self.facet()?;
+            let value = self.literal()?;
+            restrictions.push(FacetRestriction::new(facet, value));
+            let offset = self.skip_space();
+            match self.input.as_bytes().get(offset) {
+                Some(b',') => self.cursor = offset + 1,
+                Some(b']') => {
+                    self.cursor = offset + 1;
+                    return DataRange::datatype_restriction(datatype, restrictions)
+                        .map_err(ParseError::Structure);
+                }
+                _ => {
+                    return Err(ParseError::Syntax {
+                        expected: "comma or closing facet bracket",
+                        offset,
+                    });
+                }
+            }
+        }
+    }
+
+    fn facet(&mut self) -> Result<Iri<String>, ParseError> {
+        let offset = self.skip_space();
+        let tail = &self.input[offset..];
+        // Comparison symbols are scanned only here. A '<' elsewhere can
+        // introduce a full IRI, including a literal's datatype.
+        let spelling = if tail.starts_with(['<', '>']) {
+            let length = if tail.as_bytes().get(1) == Some(&b'=') {
+                2
+            } else {
+                1
+            };
+            self.cursor = offset + length;
+            &tail[..length]
+        } else if matches!(tail.as_bytes().first(), Some(b']')) {
+            return Err(ParseError::Syntax {
+                expected: "datatype facet",
+                offset,
+            });
+        } else {
+            let token = self.take()?;
+            let Kind::Word(word) = token.kind else {
+                return Err(ParseError::Syntax {
+                    expected: "datatype facet",
+                    offset,
+                });
+            };
+            word
+        };
+        let facet = FACETS
+            .iter()
+            .find(|(name, _)| *name == spelling)
+            .ok_or(ParseError::Syntax {
+                expected: "datatype facet",
+                offset,
+            })?
+            .1;
+        self.check_iri_len(facet.as_str(), offset)?;
+        Ok(Iri::parse(facet.as_str())
+            .expect("built-in facet IRI is valid")
+            .into())
     }
 
     pub(crate) fn datatype(&mut self, token: Token<'a>) -> Result<Iri<String>, ParseError> {
@@ -120,4 +197,23 @@ fn datatype_keyword(word: &str) -> Option<OwlDatatype> {
         "string" => Some(OwlDatatype::String),
         _ => None,
     }
+}
+
+// Manchester spellings are fixed. The shared catalogue owns their IRIs.
+const FACETS: [(&str, ConstrainingFacet); 9] = [
+    ("length", ConstrainingFacet::Length),
+    ("minLength", ConstrainingFacet::MinLength),
+    ("maxLength", ConstrainingFacet::MaxLength),
+    ("pattern", ConstrainingFacet::Pattern),
+    ("langRange", ConstrainingFacet::LangRange),
+    ("<=", ConstrainingFacet::MaxInclusive),
+    ("<", ConstrainingFacet::MaxExclusive),
+    (">=", ConstrainingFacet::MinInclusive),
+    (">", ConstrainingFacet::MinExclusive),
+];
+
+pub(crate) fn facet_spelling(iri: &Iri<String>) -> Option<&'static str> {
+    FACETS
+        .iter()
+        .find_map(|(spelling, facet)| (facet.as_str() == iri.as_str()).then_some(*spelling))
 }
