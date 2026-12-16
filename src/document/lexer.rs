@@ -5,6 +5,9 @@ use super::ReadError;
 pub(super) enum Kind {
     FullIri(String),
     Word(String),
+    Comma,
+    OpenGroup,
+    OpenEnumeration,
 }
 
 pub(super) struct Token {
@@ -45,6 +48,14 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
                     self.take_until(offset, |byte| matches!(byte, b'\r' | b'\n'))
                         .await?;
                     continue;
+                }
+                b',' | b'(' | b'{' => {
+                    self.advance();
+                    match byte {
+                        b',' => Kind::Comma,
+                        b'(' => Kind::OpenGroup,
+                        _ => Kind::OpenEnumeration,
+                    }
                 }
                 b'<' => {
                     self.advance();

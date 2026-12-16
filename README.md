@@ -56,10 +56,13 @@ uses the document's default prefix for bare names, and protects the
 predefined OWL prefixes. Import events contain identifiers for the caller
 to resolve. The reader streams declaration axioms for each named class,
 datatype, object property, data property, annotation property and individual
-frame. It emits each declaration as soon as its frame name is read. Ontology
-annotations, frame clauses, anonymous individual frames and miscellaneous
-axioms return a typed unsupported error. Require the final `End` event before
-accepting a complete document.
+frame. It emits each declaration as soon as its frame name is read.
+Class-frame `SubClassOf:`, `EquivalentTo:` and `DisjointWith:` clauses
+stream one axiom per named, unannotated operand. A comma, the next clause
+or frame keyword, or EOF establishes the operand boundary. Complex and
+annotated operands, other frame clauses, ontology annotations, anonymous
+individual frames and miscellaneous axioms return a typed unsupported error.
+Require the final `End` event before accepting a complete document.
 
 ## Standards and conformance targets
 
