@@ -1,12 +1,25 @@
+use iri_rfc3987::Iri;
 use owl_structural_model::{Annotation, AnnotationValue, OwlLiteral};
 use rdf_structural_model::LanguageTag;
 use tokio::io::AsyncRead;
 
-use super::{DocumentEvent, Kind, ManchesterReader, ReadError, Stage, Token, ontology_body};
+use super::{DocumentEvent, Kind, ManchesterReader, ReadError, Stage, Token};
 use crate::{literal::numeric_literal, valid_local_name};
 
 impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     pub(super) async fn ontology_annotation(&mut self) -> Result<DocumentEvent, ReadError> {
+        let (property, value) = self.annotation_item().await?;
+        let boundary = self.lexer.next().await?;
+        let next = self.list_continues(boundary, None)?;
+        self.stage = Stage::OntologyAnnotations { next };
+        Ok(DocumentEvent::OntologyAnnotation(Box::new(
+            Annotation::new(property, value),
+        )))
+    }
+
+    pub(super) async fn annotation_item(
+        &mut self,
+    ) -> Result<(Iri<String>, AnnotationValue), ReadError> {
         let property = self.required("annotation property IRI").await?;
         if matches!(&property.kind, Kind::Word(word) if word == "Annotations:") {
             return Err(ReadError::Unsupported {
@@ -17,32 +30,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         let property = self.resolve_iri(property)?;
         let target = self.required("annotation value").await?;
         let value = self.annotation_value(target).await?;
-        let next = match self.lexer.next().await? {
-            None => false,
-            Some(Token {
-                kind: Kind::Comma, ..
-            }) => true,
-            Some(Token {
-                kind: Kind::Word(word),
-                offset,
-            }) if ontology_body(&word) => {
-                self.lookahead = Some(Token {
-                    kind: Kind::Word(word),
-                    offset,
-                });
-                false
-            }
-            Some(token) => {
-                return Err(ReadError::Syntax {
-                    expected: "comma, Annotations:, ontology frame, or end of document",
-                    offset: token.offset,
-                });
-            }
-        };
-        self.stage = Stage::OntologyAnnotations { next };
-        Ok(DocumentEvent::OntologyAnnotation(Box::new(
-            Annotation::new(property, value),
-        )))
+        Ok((property, value))
     }
 
     async fn annotation_value(&mut self, token: Token) -> Result<AnnotationValue, ReadError> {

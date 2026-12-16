@@ -650,3 +650,155 @@ async fn bounds_annotation_payload_and_implicit_datatype_expansion() {
         Err(ReadError::TokenLimit { limit: 20, .. })
     ));
 }
+
+#[tokio::test]
+async fn maps_named_frame_annotations_to_assertions_and_preserves_context() {
+    use owl_structural_model::{
+        Annotation, AnnotationSubject, AnnotationValue, Axiom, ClassExpression, Entity, OwlLiteral,
+    };
+
+    let input = br#"Ontology: Annotations: <urn:title> "ontology"
+        Class: <urn:Person> Annotations: <urn:title> "person", <urn:link> <urn:target>
+        SubClassOf: <urn:Agent> Individual: <urn:Alice> Annotations: <urn:title> "individual""#;
+    let mut reader = ManchesterReader::new(input.as_slice(), limits(64, 0));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Ontology(_)))
+    ));
+    assert_eq!(
+        reader.next_event().await.unwrap(),
+        Some(DocumentEvent::OntologyAnnotation(Box::new(
+            Annotation::new(
+                iri("urn:title"),
+                AnnotationValue::Literal(OwlLiteral::string("ontology"))
+            ),
+        )))
+    );
+    let literal = |text| AnnotationValue::Literal(OwlLiteral::string(text));
+    let assertion =
+        |p, s, value| Axiom::annotation_assertion(iri(p), AnnotationSubject::Iri(iri(s)), value);
+    for expected in [
+        Axiom::declaration(Entity::class(iri("urn:Person"))),
+        assertion("urn:title", "urn:Person", literal("person")),
+        assertion(
+            "urn:link",
+            "urn:Person",
+            AnnotationValue::Iri(iri("urn:target")),
+        ),
+        Axiom::sub_class_of(
+            ClassExpression::named(iri("urn:Person")),
+            ClassExpression::named(iri("urn:Agent")),
+        ),
+        Axiom::declaration(Entity::named_individual(iri("urn:Alice"))),
+        assertion("urn:title", "urn:Alice", literal("individual")),
+    ] {
+        assert_eq!(
+            reader.next_event().await.unwrap(),
+            Some(DocumentEvent::Axiom(Box::new(expected)))
+        );
+    }
+    assert_eq!(reader.next_event().await.unwrap(), Some(DocumentEvent::End));
+}
+
+#[tokio::test]
+async fn maps_each_annotation_property_clause_item_to_its_structural_axiom() {
+    use owl_structural_model::{Axiom, Entity, OwlDatatype};
+
+    let input = b"Ontology: AnnotationProperty: <urn:p> Domain: <urn:a>, <urn:b>
+        Range: xsd:string SubPropertyOf: <urn:q>, <urn:r>";
+    let mut reader = ManchesterReader::new(input.as_slice(), limits(64, 0));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Ontology(_)))
+    ));
+    let p = iri("urn:p");
+    for expected in [
+        Axiom::declaration(Entity::annotation_property(p.clone())),
+        Axiom::annotation_property_domain(p.clone(), iri("urn:a")),
+        Axiom::annotation_property_domain(p.clone(), iri("urn:b")),
+        Axiom::annotation_property_range(p.clone(), iri(OwlDatatype::String.as_str())),
+        Axiom::sub_annotation_property_of(p.clone(), iri("urn:q")),
+        Axiom::sub_annotation_property_of(p, iri("urn:r")),
+    ] {
+        assert_eq!(
+            reader.next_event().await.unwrap(),
+            Some(DocumentEvent::Axiom(Box::new(expected)))
+        );
+    }
+    assert_eq!(reader.next_event().await.unwrap(), Some(DocumentEvent::End));
+}
+
+#[tokio::test]
+async fn streams_frame_annotations_and_refuses_nested_or_malformed_lists() {
+    let (mut writer, input) = duplex(256);
+    writer
+        .write_all(b"Ontology: Class: <urn:C> Annotations: <urn:p> \"one\",")
+        .await
+        .unwrap();
+    let mut reader = ManchesterReader::new(input, limits(64, 0));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Ontology(_)))
+    ));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Axiom(_)))
+    ));
+    {
+        let mut call = std::pin::pin!(reader.next_event());
+        poll_fn(|cx| {
+            assert!(matches!(
+                call.as_mut().poll(cx),
+                Poll::Ready(Ok(Some(DocumentEvent::Axiom(_))))
+            ));
+            Poll::Ready(())
+        })
+        .await;
+    }
+    writer.shutdown().await.unwrap();
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadError::Syntax { .. })
+    ));
+
+    for input in [
+        "Ontology: Class: <urn:C> Annotations: Annotations: <urn:meta> <urn:value> <urn:p> <urn:v>",
+        "Ontology: AnnotationProperty: <urn:p> Domain: Annotations: <urn:meta> <urn:v> <urn:C>",
+        "Ontology: ObjectProperty: <urn:p> Domain: <urn:C>",
+    ] {
+        let mut reader = ManchesterReader::new(input.as_bytes(), limits(64, 0));
+        assert!(matches!(
+            reader.next_event().await,
+            Ok(Some(DocumentEvent::Ontology(_)))
+        ));
+        assert!(matches!(
+            reader.next_event().await,
+            Ok(Some(DocumentEvent::Axiom(_)))
+        ));
+        assert!(
+            matches!(
+                reader.next_event().await,
+                Err(ReadError::Unsupported { .. })
+            ),
+            "{input}"
+        );
+        assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+    }
+
+    let mut reader = ManchesterReader::new(
+        b"Ontology: AnnotationProperty: <urn:p> Range: \"text\"".as_slice(),
+        limits(64, 0),
+    );
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Ontology(_)))
+    ));
+    assert!(matches!(
+        reader.next_event().await,
+        Ok(Some(DocumentEvent::Axiom(_)))
+    ));
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadError::Syntax { .. })
+    ));
+}

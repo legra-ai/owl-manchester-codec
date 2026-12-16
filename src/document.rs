@@ -1,7 +1,9 @@
 use std::{collections::BTreeMap, fmt, io, num::NonZeroUsize};
 
 use iri_rfc3987::Iri;
-use owl_structural_model::{Annotation, Axiom, ClassExpression, Entity, EntityKind, OntologyId};
+use owl_structural_model::{
+    Annotation, AnnotationSubject, Axiom, ClassExpression, Entity, EntityKind, OntologyId,
+};
 use rdf_winnow::pn::is_pn_chars_base;
 use tokio::io::AsyncRead;
 
@@ -129,9 +131,42 @@ enum Stage {
     },
     Frame {
         entity: Entity,
-        next: Option<ClassClause>,
+        next: Option<FrameList>,
     },
     Done,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FrameList {
+    Class(ClassClause),
+    Annotations,
+    AnnotationProperty(AnnotationPropertyClause),
+}
+
+impl FrameList {
+    fn parse(kind: EntityKind, word: &str) -> Option<Self> {
+        match (kind, word) {
+            (_, "Annotations:") => Some(Self::Annotations),
+            (EntityKind::Class, word) => ClassClause::parse(word).map(Self::Class),
+            (EntityKind::AnnotationProperty, "Domain:") => {
+                Some(Self::AnnotationProperty(AnnotationPropertyClause::Domain))
+            }
+            (EntityKind::AnnotationProperty, "Range:") => {
+                Some(Self::AnnotationProperty(AnnotationPropertyClause::Range))
+            }
+            (EntityKind::AnnotationProperty, "SubPropertyOf:") => Some(Self::AnnotationProperty(
+                AnnotationPropertyClause::SubPropertyOf,
+            )),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AnnotationPropertyClause {
+    Domain,
+    Range,
+    SubPropertyOf,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -211,7 +246,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             next: Some(clause),
         } = &self.stage
         {
-            return self.class_clause(*clause, entity.iri().clone()).await;
+            return self.frame_item(*clause, entity.clone()).await;
         }
         let token = match self.lookahead.take() {
             Some(token) => Some(token),
@@ -252,10 +287,9 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 Err(ReadError::Unsupported { keyword, offset })
             }
             (word, Stage::Frame { entity, .. })
-                if entity.kind() == EntityKind::Class
-                    && let Some(clause) = ClassClause::parse(word) =>
+                if let Some(list) = FrameList::parse(entity.kind(), word) =>
             {
-                self.class_clause(clause, entity.iri().clone()).await
+                self.frame_item(list, entity.clone()).await
             }
             (word, Stage::Frame { entity, .. }) if frame_clause(entity.kind(), word) => {
                 Err(ReadError::Unsupported { keyword, offset })
@@ -289,46 +323,29 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         Ok(DocumentEvent::Axiom(Box::new(Axiom::declaration(entity))))
     }
 
-    async fn class_clause(
+    async fn frame_item(
         &mut self,
-        clause: ClassClause,
-        subject: Iri<String>,
+        list: FrameList,
+        entity: Entity,
     ) -> Result<DocumentEvent, ReadError> {
-        let token = self.required("named class operand").await?;
-        if matches!(&token.kind, Kind::OpenGroup | Kind::OpenEnumeration)
-            || matches!(&token.kind, Kind::Word(word) if matches!(word.as_str(), "not" | "inverse" | "Annotations:"))
-        {
-            return Err(ReadError::Unsupported {
-                keyword: clause.spelling().to_owned(),
-                offset: token.offset,
-            });
-        }
-        let object = self.resolve_iri(token)?;
-
-        // An IRI can be the start of a complex operand. Check the grammar
-        // boundary before emitting a named axiom.
-        let next = match self.lexer.next().await? {
-            None => None,
-            Some(Token {
-                kind: Kind::Comma, ..
-            }) => Some(clause),
-            Some(Token {
-                kind: Kind::Word(word),
-                offset,
-            }) if entity_kind(&word).is_some()
-                || miscellaneous(&word)
-                || frame_clause(EntityKind::Class, &word) =>
-            {
-                self.lookahead = Some(Token {
-                    kind: Kind::Word(word),
-                    offset,
-                });
-                None
+        let subject = entity.iri().clone();
+        let axiom = match list {
+            FrameList::Class(clause) => self.class_clause(clause, subject).await?,
+            FrameList::Annotations => {
+                let (property, value) = self.annotation_item().await?;
+                Axiom::annotation_assertion(property, AnnotationSubject::Iri(subject), value)
             }
-            Some(Token {
+            FrameList::AnnotationProperty(clause) => {
+                self.annotation_property_clause(clause, subject).await?
+            }
+        };
+        let boundary = self.lexer.next().await?;
+        if let FrameList::Class(clause) = list
+            && let Some(Token {
                 kind: Kind::Word(word),
                 offset,
-            }) if matches!(
+            }) = &boundary
+            && matches!(
                 word.as_str(),
                 "and"
                     | "or"
@@ -340,34 +357,94 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                     | "exactly"
                     | "value"
                     | "Self"
-            ) =>
-            {
-                return Err(ReadError::Unsupported {
-                    keyword: clause.spelling().to_owned(),
-                    offset,
-                });
-            }
-            Some(token) => {
-                return Err(ReadError::Syntax {
-                    expected: "comma, class clause, or next frame",
-                    offset: token.offset,
-                });
-            }
-        };
-        self.stage = Stage::Frame {
-            entity: Entity::class(subject.clone()),
-            next,
-        };
+            )
+        {
+            // A named IRI at the start of a complex expression does not
+            // constitute a complete operand.
+            return Err(ReadError::Unsupported {
+                keyword: clause.spelling().to_owned(),
+                offset: *offset,
+            });
+        }
+        let next = self
+            .list_continues(boundary, Some(entity.kind()))?
+            .then_some(list);
+        self.stage = Stage::Frame { entity, next };
+        Ok(DocumentEvent::Axiom(Box::new(axiom)))
+    }
+
+    async fn class_clause(
+        &mut self,
+        clause: ClassClause,
+        subject: Iri<String>,
+    ) -> Result<Axiom, ReadError> {
+        let token = self.required("named class operand").await?;
+        if matches!(&token.kind, Kind::OpenGroup | Kind::OpenEnumeration)
+            || matches!(&token.kind, Kind::Word(word) if matches!(word.as_str(), "not" | "inverse" | "Annotations:"))
+        {
+            return Err(ReadError::Unsupported {
+                keyword: clause.spelling().to_owned(),
+                offset: token.offset,
+            });
+        }
         let subject = ClassExpression::named(subject);
-        let object = ClassExpression::named(object);
-        let axiom = match clause {
+        let object = ClassExpression::named(self.resolve_iri(token)?);
+        Ok(match clause {
             ClassClause::SubClassOf => Axiom::sub_class_of(subject, object),
             ClassClause::EquivalentTo => Axiom::equivalent_classes(vec![subject, object])
                 .expect("binary Manchester clause supplies two operands"),
             ClassClause::DisjointWith => Axiom::disjoint_classes(vec![subject, object])
                 .expect("binary Manchester clause supplies two operands"),
-        };
-        Ok(DocumentEvent::Axiom(Box::new(axiom)))
+        })
+    }
+
+    async fn annotation_property_clause(
+        &mut self,
+        clause: AnnotationPropertyClause,
+        subject: Iri<String>,
+    ) -> Result<Axiom, ReadError> {
+        let token = self.required("annotation property clause IRI").await?;
+        if matches!(&token.kind, Kind::Word(word) if word == "Annotations:") {
+            return Err(ReadError::Unsupported {
+                keyword: "annotated annotation property clause".to_owned(),
+                offset: token.offset,
+            });
+        }
+        let target = self.resolve_iri(token)?;
+        Ok(match clause {
+            AnnotationPropertyClause::Domain => Axiom::annotation_property_domain(subject, target),
+            AnnotationPropertyClause::Range => Axiom::annotation_property_range(subject, target),
+            AnnotationPropertyClause::SubPropertyOf => {
+                Axiom::sub_annotation_property_of(subject, target)
+            }
+        })
+    }
+
+    fn list_continues(
+        &mut self,
+        boundary: Option<Token>,
+        frame: Option<EntityKind>,
+    ) -> Result<bool, ReadError> {
+        match boundary {
+            None => Ok(false),
+            Some(Token {
+                kind: Kind::Comma, ..
+            }) => Ok(true),
+            Some(Token {
+                kind: Kind::Word(word),
+                offset,
+            }) if ontology_body(&word) || frame.is_some_and(|kind| frame_clause(kind, &word)) => {
+                self.lookahead = Some(Token {
+                    kind: Kind::Word(word),
+                    offset,
+                });
+                Ok(false)
+            }
+            Some(token) => Err(ReadError::Syntax {
+                expected: "comma, next clause or frame, or end of document",
+                offset: token.offset,
+            }),
+        }
     }
 
     async fn required(&mut self, expected: &'static str) -> Result<Token, ReadError> {
