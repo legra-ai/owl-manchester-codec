@@ -1,0 +1,138 @@
+use iri_rfc3987::Iri;
+use owl_structural_model::{Individual, ObjectPropertyExpression, OwlDatatype, OwlLiteral};
+use rdf_structural_model::LiteralFacets;
+
+use super::{RenderError, RenderLimits};
+use crate::{MAX_DEPTH, valid_local_name};
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Context {
+    Description,
+    Conjunction,
+    Primary,
+    PositivePrimary,
+}
+
+pub(crate) struct Renderer<'a> {
+    pub(super) output: String,
+    pub(super) limits: RenderLimits,
+    pub(super) blank_scope: Option<&'a Iri<String>>,
+}
+
+impl<'a> Renderer<'a> {
+    pub(crate) fn new(
+        limits: RenderLimits,
+        blank_scope: Option<&'a Iri<String>>,
+    ) -> Result<Self, RenderError> {
+        if limits.depth > MAX_DEPTH {
+            return Err(RenderError::InvalidDepth);
+        }
+        Ok(Self {
+            output: String::new(),
+            limits,
+            blank_scope,
+        })
+    }
+
+    pub(crate) fn into_output(self) -> String {
+        self.output
+    }
+
+    pub(crate) fn literal(&mut self, value: &OwlLiteral) -> Result<(), RenderError> {
+        let metadata = value.metadata();
+        self.check_iri(metadata.datatype())?;
+        self.push("\"")?;
+        self.check_output(value.lexical().len())?;
+        let mut start = 0;
+        for (index, ch) in value.lexical().char_indices() {
+            if matches!(ch, '\\' | '"') {
+                self.push(&value.lexical()[start..index])?;
+                self.push("\\")?;
+                start = index;
+            }
+        }
+        self.push(&value.lexical()[start..])?;
+        self.push("\"")?;
+        match metadata.facets() {
+            LiteralFacets::None if metadata.datatype().as_str() == OwlDatatype::String.as_str() => {
+                Ok(())
+            }
+            LiteralFacets::None => {
+                self.push("^^")?;
+                self.iri(metadata.datatype())
+            }
+            LiteralFacets::Language(tag) => {
+                self.push("@")?;
+                self.push(tag.as_str())
+            }
+            LiteralFacets::Directional { .. } => Err(RenderError::Unsupported),
+        }
+    }
+
+    pub(crate) fn individual(&mut self, individual: &Individual) -> Result<(), RenderError> {
+        match individual {
+            Individual::Named(iri) => self.iri(iri),
+            Individual::Anonymous(blank) => {
+                if self.blank_scope != Some(blank.scope()) {
+                    return Err(RenderError::BlankNodeScope);
+                }
+                self.check_iri(blank.scope())?;
+                if !valid_local_name(blank.label()) {
+                    return Err(RenderError::BlankNodeLabel);
+                }
+                self.push("_:")?;
+                self.push(blank.label())
+            }
+        }
+    }
+
+    pub(crate) fn property(
+        &mut self,
+        property: &ObjectPropertyExpression,
+    ) -> Result<(), RenderError> {
+        match property {
+            ObjectPropertyExpression::Named(iri) => self.iri(iri),
+            ObjectPropertyExpression::InverseOf(iri) => {
+                self.push("inverse ")?;
+                self.iri(iri)
+            }
+        }
+    }
+
+    pub(crate) fn iri(&mut self, iri: &Iri<String>) -> Result<(), RenderError> {
+        self.check_iri(iri)?;
+        self.push("<")?;
+        self.push(iri.as_str())?;
+        self.push(">")
+    }
+
+    pub(super) fn check_iri(&self, iri: &Iri<String>) -> Result<(), RenderError> {
+        let limit = self.limits.iri_bytes.get();
+        if iri.as_str().len() > limit {
+            return Err(RenderError::IriLimit { limit });
+        }
+        Ok(())
+    }
+
+    pub(super) fn descend(&self, depth: usize) -> Result<usize, RenderError> {
+        let limit = self.limits.depth;
+        if depth >= limit {
+            return Err(RenderError::DepthLimit { limit });
+        }
+        Ok(depth + 1)
+    }
+
+    pub(crate) fn push(&mut self, value: &str) -> Result<(), RenderError> {
+        self.check_output(value.len())?;
+        self.output.push_str(value);
+        Ok(())
+    }
+
+    pub(super) fn check_output(&self, bytes: usize) -> Result<(), RenderError> {
+        let limit = self.limits.output_bytes.get();
+        if bytes > limit - self.output.len() {
+            return Err(RenderError::OutputLimit { limit });
+        }
+        Ok(())
+    }
+}
