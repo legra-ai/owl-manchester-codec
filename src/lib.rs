@@ -1,4 +1,4 @@
-//! Bounded OWL 2 Manchester class expression codecs for editors.
+//! Bounded OWL 2 Manchester class expression and data range codecs for editors.
 
 use std::{fmt, num::NonZeroUsize};
 
@@ -9,8 +9,10 @@ use owl_structural_model::{
 };
 use rdf_winnow::pn::{is_pn_chars, is_pn_chars_base, is_pn_chars_u};
 
+mod data_range;
+pub use data_range::parse_data_range;
 mod render;
-pub use render::{RenderError, RenderLimits, render_class_expression};
+pub use render::{RenderError, RenderLimits, render_class_expression, render_data_range};
 
 const MAX_DEPTH: usize = 32;
 
@@ -39,6 +41,7 @@ pub enum NameRole {
     Class,
     ObjectProperty,
     NamedIndividual,
+    Datatype,
 }
 
 /// Parse failures carry source byte offsets where applicable.
@@ -143,29 +146,9 @@ fn parse_expression(
     blank_scope: Option<&Iri<String>>,
     resolve: impl FnMut(Name<'_>, NameRole) -> Option<Iri<String>>,
 ) -> Result<ClassExpression, ParseError> {
-    if input.len() > limits.input_bytes.get() {
-        return Err(ParseError::InputLimit {
-            limit: limits.input_bytes.get(),
-        });
-    }
-    if limits.depth > MAX_DEPTH {
-        return Err(ParseError::InvalidDepth);
-    }
-    let mut parser = Parser {
-        input,
-        cursor: 0,
-        limits,
-        blank_scope,
-        resolve,
-    };
+    let mut parser = Parser::new(input, limits, blank_scope, resolve)?;
     let expression = parser.disjunction(0)?;
-    let trailing = parser.peek()?;
-    if trailing.kind != Kind::End {
-        return Err(ParseError::Syntax {
-            expected: "end of expression",
-            offset: trailing.offset,
-        });
-    }
+    parser.require_end("end of expression")?;
     Ok(expression)
 }
 
@@ -212,6 +195,40 @@ enum Restriction {
 }
 
 impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
+    fn new(
+        input: &'a str,
+        limits: Limits,
+        blank_scope: Option<&'a Iri<String>>,
+        resolve: F,
+    ) -> Result<Self, ParseError> {
+        if input.len() > limits.input_bytes.get() {
+            return Err(ParseError::InputLimit {
+                limit: limits.input_bytes.get(),
+            });
+        }
+        if limits.depth > MAX_DEPTH {
+            return Err(ParseError::InvalidDepth);
+        }
+        Ok(Self {
+            input,
+            cursor: 0,
+            limits,
+            blank_scope,
+            resolve,
+        })
+    }
+
+    fn require_end(&self, expected: &'static str) -> Result<(), ParseError> {
+        let trailing = self.peek()?;
+        if trailing.kind != Kind::End {
+            return Err(ParseError::Syntax {
+                expected,
+                offset: trailing.offset,
+            });
+        }
+        Ok(())
+    }
+
     fn disjunction(&mut self, depth: usize) -> Result<ClassExpression, ParseError> {
         let first = self.conjunction(depth)?;
         if !self.word("or")? {
