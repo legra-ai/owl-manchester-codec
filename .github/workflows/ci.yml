@@ -150,7 +150,7 @@ jobs:
           target_commitish: ${{ needs.prepare.outputs.revision }}
           body_path: ${{ runner.temp }}/CHANGELOG_RELEASE.md
           draft: true
-      - uses: legra-ai/github-actions/.github/actions/publish-tested-crate@770cf0e50d38c993cf825318271b73f1c2aed890
+      - uses: legra-ai/github-actions/.github/actions/publish-tested-crate@c32c8b710b799b77912e0e4dc2b6362bb3f7421e
         with:
           crate: owl-manchester-codec
           version: ${{ needs.prepare.outputs.version }}
