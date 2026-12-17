@@ -2,7 +2,9 @@ use iri_rfc3987::Iri;
 use owl_structural_model::{BlankNodeId, Cardinality, ClassExpression, Individual};
 
 use super::{Kind, Parser, Token, reserved};
-use crate::prefixes::{AbbreviatedIri, LOCAL_GRAMMAR};
+use rdf_winnow::owl::OwlNumberKind;
+
+use crate::prefixes::AbbreviatedIri;
 use crate::{Name, NameRole, ParseError};
 
 impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
@@ -30,24 +32,19 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
     pub(crate) fn individual(&mut self) -> Result<Individual, ParseError> {
         let token = self.take()?;
         match token.kind {
-            Kind::Word(name) if name.starts_with("_:") => {
+            Kind::Blank(label) => {
                 let scope = self.blank_scope.ok_or(ParseError::Unsupported {
                     offset: token.offset,
                 })?;
-                let invalid_label = ParseError::Syntax {
-                    expected: "anonymous individual label",
-                    offset: token.offset,
-                };
-                let label = &name[2..];
-                if LOCAL_GRAMMAR.validate(label).is_err() {
-                    return Err(invalid_label);
-                }
                 self.check_iri_len(scope.as_str(), token.offset)?;
                 BlankNodeId::try_new(scope.clone(), label.to_owned())
                     .map(Individual::anonymous)
-                    .map_err(|_| invalid_label)
+                    .map_err(|_| ParseError::Syntax {
+                        expected: "anonymous individual label",
+                        offset: token.offset,
+                    })
             }
-            Kind::Full(_) | Kind::Word(_) => self
+            kind if kind.is_name() => self
                 .resolve(token, NameRole::NamedIndividual)
                 .map(Individual::named),
             _ => Err(ParseError::Syntax {
@@ -59,9 +56,8 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
 
     pub(crate) fn cardinality(&mut self) -> Result<Cardinality, ParseError> {
         let token = self.take()?;
-        if let Kind::Word(digits) = token.kind
-            && (digits == "0" || !digits.starts_with('0'))
-            && digits.bytes().all(|byte| byte.is_ascii_digit())
+        if let Kind::Number(digits, OwlNumberKind::Integer) = token.kind
+            && (digits == "0" || !digits.starts_with(['0', '+', '-']))
         {
             return Cardinality::try_new(digits).map_err(ParseError::Structure);
         }
@@ -78,13 +74,19 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
     ) -> Result<Iri<String>, ParseError> {
         let offset = token.offset;
         match token.kind {
-            Kind::Full(value) => self.resolve_full(value, role, offset),
+            Kind::Full(iri) => self.resolve_iri(iri, role, offset),
             Kind::Word(word) if reserved(word) => Err(ParseError::Unsupported { offset }),
-            Kind::Word(word) if let Some(name) = AbbreviatedIri::parse(word) => {
-                if let Some(standard) = name.standard() {
-                    self.resolve_full(&standard.expand(name.local()), role, offset)
-                } else {
-                    self.resolve_name(Name::Short(word), role, offset)
+            Kind::Word(word) => self.resolve_name(Name::Short(word), role, offset),
+            Kind::Prefixed { text, colon } => {
+                let name = AbbreviatedIri::lexed(text, colon).ok_or(ParseError::Syntax {
+                    expected: "Manchester entity name",
+                    offset,
+                })?;
+                match name.standard() {
+                    Some(standard) => {
+                        self.resolve_iri(standard.iri(name.local()).borrow(), role, offset)
+                    }
+                    None => self.resolve_name(Name::Short(text), role, offset),
                 }
             }
             _ => Err(ParseError::Syntax {
@@ -94,17 +96,27 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
         }
     }
 
+    /// Resolve a built-in IRI, such as a datatype keyword's.
     pub(crate) fn resolve_full(
         &mut self,
         value: &str,
         role: NameRole,
         offset: usize,
     ) -> Result<Iri<String>, ParseError> {
+        let iri = Iri::parse(value).expect("built-in IRIs are absolute");
+        self.resolve_iri(iri, role, offset)
+    }
+
+    /// Resolve a full IRI the lexer validated; the resolver must confirm it
+    /// unchanged.
+    pub(crate) fn resolve_iri(
+        &mut self,
+        iri: Iri<&str>,
+        role: NameRole,
+        offset: usize,
+    ) -> Result<Iri<String>, ParseError> {
+        let value = iri.as_str();
         self.check_iri_len(value, offset)?;
-        let iri = Iri::parse(value).map_err(|_| ParseError::Syntax {
-            expected: "absolute RFC 3987 IRI",
-            offset,
-        })?;
         let claimed = self.resolve_name(Name::Full(iri), role, offset)?;
         if claimed.as_str() != value {
             return Err(ParseError::ResolutionMismatch { offset });

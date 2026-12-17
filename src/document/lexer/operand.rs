@@ -1,181 +1,179 @@
+//! Reading one class or data-range operand into the lexer's
+//! [`TokenBuffer`](crate::tokens::TokenBuffer), for the expression parser.
+
+use rdf_winnow::owl::{ManchesterPunctuation, OwlName};
 use tokio::io::AsyncRead;
 
-use super::{Kind, Lexer, Token, delimiter};
+use super::{Kind, Lexer, Token, Word};
+use crate::tokens::{FacetScope, LexFailure, Lexeme};
 use crate::{ParseError, ReadError};
 
+/// One operand: its tokens are in [`Lexer::operand`].
 pub(in crate::document) struct Operand {
-    pub source: String,
+    /// Document offset of the operand. Parser offsets are relative to it.
     pub offset: usize,
+    /// Bytes from the operand's start to its end.
+    pub span: usize,
     pub boundary: Option<Token>,
     pub has_operand: bool,
 }
 
-struct Capture {
-    bytes: Vec<u8>,
-    offset: usize,
-    limit: usize,
-}
+/// Longer than every Manchester section keyword.
+const KEYWORD_BYTES: usize = 32;
 
-impl Capture {
-    fn append(&mut self, bytes: &[u8]) -> Result<(), ReadError> {
-        if bytes.len() > self.limit - self.bytes.len() {
-            return Err(ReadError::ClassExpression {
-                offset: self.offset,
-                error: ParseError::InputLimit { limit: self.limit },
-            });
-        }
-        self.bytes.extend_from_slice(bytes);
-        Ok(())
-    }
+/// What one lexeme does to the operand being read.
+enum Step {
+    Keep,
+    Open(ManchesterPunctuation),
+    Close(ManchesterPunctuation),
+    Keyword(Word),
 }
 
 impl<R: AsyncRead + Unpin> Lexer<R> {
+    /// Read tokens up to a comma or a keyword outside any brackets, or the
+    /// end of input. Each token is lexed and validated once, here.
     pub(in crate::document) async fn class_operand(
         &mut self,
         limit: usize,
         is_keyword: impl Fn(&str) -> bool,
     ) -> Result<Operand, ReadError> {
-        let mut capture = Capture {
-            bytes: Vec::new(),
-            offset: self.offset,
-            limit,
-        };
+        self.operand.clear();
+        let start = self.source.offset();
         let mut closers = Vec::new();
-        let mut datatype_iri = false;
+        let mut facets = FacetScope::default();
         let mut has_operand = false;
         let boundary = loop {
-            let Some(byte) = self.peek().await? else {
+            let next = self.skip_blank().await?;
+            let offset = self.source.offset();
+            Self::check_span(offset - start, limit, start)?;
+            let Some(byte) = next else {
                 if !closers.is_empty() {
                     return Err(ReadError::Syntax {
                         expected: "closing class operand delimiter",
-                        offset: self.offset,
+                        offset,
                     });
                 }
                 break None;
             };
-            let offset = self.offset;
-            match byte {
-                b',' if closers.is_empty() => {
-                    self.advance();
+            if byte == b',' && closers.is_empty() {
+                self.source.consume(1);
+                break Some(Token {
+                    kind: Kind::Comma,
+                    offset,
+                });
+            }
+            let at_top = closers.is_empty();
+            let tokens = &mut self.operand;
+            let step = self
+                .source
+                .lex(|input| {
+                    let lexeme = Lexeme::read(input, facets.active())?;
+                    facets.follow(&lexeme);
+                    Ok(match lexeme {
+                        Lexeme::Name(name)
+                            if at_top && Self::is_section_keyword(name, &is_keyword) =>
+                        {
+                            Step::Keyword(match name {
+                                OwlName::Bare(word) => Word::bare(word),
+                                OwlName::Prefixed(name) => Word::prefixed(name),
+                            })
+                        }
+                        lexeme => {
+                            tokens.push(lexeme, offset - start);
+                            Self::step(lexeme)
+                        }
+                    })
+                })
+                .await?
+                .map_err(|failure| Self::operand_failure(failure, offset, start))?;
+            match step {
+                Step::Keyword(word) => {
                     break Some(Token {
-                        kind: Kind::Comma,
+                        kind: Kind::Word(word),
                         offset,
                     });
                 }
-                b' ' | b'\t' | b'\r' | b'\n' => {
-                    capture.append(&[byte])?;
-                    self.advance();
-                    continue;
-                }
-                b'#' => {
-                    let comment = self
-                        .take_until(offset, |ch| matches!(ch, b'\n' | b'\r'))
-                        .await?;
-                    capture.append(comment.as_bytes())?;
-                    continue;
-                }
-                b'^' => {
-                    // A typed facet value may contain a full datatype IRI.
-                    datatype_iri = true;
-                    has_operand = true;
-                    capture.append(&[byte])?;
-                    self.advance();
-                    continue;
-                }
-                b'"' => self.capture_delimited(&mut capture, b'"', true).await?,
-                b'<' if datatype_iri || closers.last() != Some(&b']') => {
-                    self.capture_delimited(&mut capture, b'>', false).await?;
-                }
-                b'<' | b'>' => {
-                    capture.append(&[byte])?;
-                    self.advance();
-                    if self.peek().await? == Some(b'=') {
-                        capture.append(b"=")?;
-                        self.advance();
-                    }
-                }
-                b'(' | b'{' | b'[' => {
-                    capture.append(&[byte])?;
-                    closers.push(match byte {
-                        b'(' => b')',
-                        b'{' => b'}',
-                        _ => b']',
-                    });
-                    self.advance();
-                }
-                b')' | b'}' | b']' => {
-                    if closers.pop() != Some(byte) {
+                Step::Open(closer) => closers.push(closer),
+                Step::Close(closer) => {
+                    if closers.pop() != Some(closer) {
                         return Err(ReadError::Syntax {
                             expected: "matching class operand delimiter",
                             offset,
                         });
                     }
-                    capture.append(&[byte])?;
-                    self.advance();
                 }
-                ch if delimiter(ch) => {
-                    capture.append(&[byte])?;
-                    self.advance();
-                }
-                _ => {
-                    let word = self.take_until(offset, delimiter).await?;
-                    if closers.is_empty() && is_keyword(&word) {
-                        break Some(Token {
-                            kind: Kind::Word(word),
-                            offset,
-                        });
-                    }
-                    capture.append(word.as_bytes())?;
-                }
+                Step::Keep => {}
             }
-            datatype_iri = false;
             has_operand = true;
         };
-        let offset = capture.offset;
-        let source = String::from_utf8(capture.bytes).map_err(|_| ReadError::Utf8 { offset })?;
+        let span = boundary
+            .as_ref()
+            .map_or(self.source.offset(), |token| token.offset)
+            - start;
+        Self::check_span(span, limit, start)?;
         Ok(Operand {
-            source,
-            offset,
+            offset: start,
+            span,
             boundary,
             has_operand,
         })
     }
 
-    async fn capture_delimited(
-        &mut self,
-        capture: &mut Capture,
-        delimiter: u8,
-        escaped_string: bool,
-    ) -> Result<(), ReadError> {
-        let offset = self.offset;
-        let opening = if escaped_string { b'"' } else { b'<' };
-        capture.append(&[opening])?;
-        self.advance();
-        let start = self.offset;
-        let mut escaped = false;
-        while let Some(byte) = self.peek().await? {
-            if byte == delimiter && !escaped {
-                capture.append(&[byte])?;
-                self.advance();
-                return Ok(());
-            }
-            if self.offset - start == self.limit {
-                return Err(ReadError::TokenLimit {
-                    limit: self.limit,
-                    offset,
-                });
-            }
-            capture.append(&[byte])?;
-            self.advance();
-            escaped = escaped_string && !escaped && byte == b'\\';
+    /// Whether `name` is a section keyword: every keyword is `Word:`.
+    fn is_section_keyword(name: OwlName<'_>, is_keyword: &impl Fn(&str) -> bool) -> bool {
+        let OwlName::Prefixed(name) = name else {
+            return false;
+        };
+        let mut spelled = [0_u8; KEYWORD_BYTES];
+        let prefix = name.prefix().as_bytes();
+        if !name.is_namespace() || prefix.len() >= KEYWORD_BYTES {
+            return false;
         }
-        Err(ReadError::Syntax {
-            expected: if escaped_string {
-                "closing quotation mark"
-            } else {
-                "closing IRI bracket"
+        spelled[..prefix.len()].copy_from_slice(prefix);
+        spelled[prefix.len()] = b':';
+        core::str::from_utf8(&spelled[..=prefix.len()]).is_ok_and(is_keyword)
+    }
+
+    fn step(lexeme: Lexeme<'_>) -> Step {
+        let Lexeme::Punctuation(punctuation) = lexeme else {
+            return Step::Keep;
+        };
+        match punctuation {
+            ManchesterPunctuation::OpenParen => Step::Open(ManchesterPunctuation::CloseParen),
+            ManchesterPunctuation::OpenBrace => Step::Open(ManchesterPunctuation::CloseBrace),
+            ManchesterPunctuation::OpenBracket => Step::Open(ManchesterPunctuation::CloseBracket),
+            closer @ (ManchesterPunctuation::CloseParen
+            | ManchesterPunctuation::CloseBrace
+            | ManchesterPunctuation::CloseBracket) => Step::Close(closer),
+            _ => Step::Keep,
+        }
+    }
+
+    fn check_span(span: usize, limit: usize, start: usize) -> Result<(), ReadError> {
+        if span > limit {
+            return Err(ReadError::ClassExpression {
+                offset: start,
+                error: ParseError::InputLimit { limit },
+            });
+        }
+        Ok(())
+    }
+
+    fn operand_failure(failure: LexFailure, offset: usize, start: usize) -> ReadError {
+        match failure {
+            LexFailure::Utf8 => ReadError::Utf8 { offset },
+            LexFailure::Invalid(expected) => Self::operand_syntax(expected, offset, start),
+            LexFailure::Incomplete => Self::operand_syntax("Manchester token", offset, start),
+        }
+    }
+
+    fn operand_syntax(expected: &'static str, offset: usize, start: usize) -> ReadError {
+        ReadError::ClassExpression {
+            offset: start,
+            error: ParseError::Syntax {
+                expected,
+                offset: offset - start,
             },
-            offset,
-        })
+        }
     }
 }

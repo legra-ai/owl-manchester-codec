@@ -5,7 +5,7 @@ use super::{
     ClassExpressions, Kind, ManchesterReader, ReadError, Token, frame_clause, ontology_body,
     resolve_document_name,
 };
-use crate::{Limits, Name, NameRole, parse_class_expression, parse_class_expression_with_scope};
+use crate::{Limits, Name, NameRole, parse_class_tokens};
 
 /// One class operand with its own leading annotations and the token that
 /// ended it.
@@ -90,11 +90,13 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             }
             Some(iri)
         };
-        let class = if let Some(scope) = &self.blank_scope {
-            parse_class_expression_with_scope(&operand.source, limits, scope, &mut resolve)
-        } else {
-            parse_class_expression(&operand.source, limits, &mut resolve)
-        }
+        let class = parse_class_tokens(
+            &self.lexer.operand,
+            operand.span,
+            limits,
+            self.blank_scope.as_ref(),
+            &mut resolve,
+        )
         .map_err(|error| ReadError::ClassExpression {
             offset: operand.offset,
             error,

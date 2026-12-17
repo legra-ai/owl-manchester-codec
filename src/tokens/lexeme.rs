@@ -1,0 +1,137 @@
+//! One Manchester lexeme read from a partial byte window.
+
+use iri_rfc3987::Iri;
+use rdf_winnow::owl::{
+    ManchesterPunctuation, OwlName, OwlNumber, QuotedString, full_iri, manchester_number,
+    manchester_punctuation, owl_name, quoted_string,
+};
+use rdf_winnow::{Input, RdfResult, blank_node_label, lang_tag};
+use winnow::error::{ErrMode, StrContext};
+use winnow::stream::{Stream, StreamIsPartial};
+
+/// A token as lexed, borrowing from the input window.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Lexeme<'a> {
+    Punctuation(ManchesterPunctuation),
+    Full(Iri<&'a str>),
+    Quoted(QuotedString<'a>),
+    Language(&'a str),
+    Number(OwlNumber<'a>),
+    Name(OwlName<'a>),
+    Blank(&'a str),
+}
+
+/// Why no lexeme was read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LexFailure {
+    /// The window ends inside the token; more input is needed.
+    Incomplete,
+    /// The bytes are not a Manchester token; names what was expected.
+    Invalid(&'static str),
+    /// The token's bytes are not UTF-8.
+    Utf8,
+}
+
+impl<'a> Lexeme<'a> {
+    /// Read the lexeme at the start of `input`, which holds no leading
+    /// whitespace. With `facets`, `<` and `>` are facet comparators, as
+    /// inside a datatype restriction; elsewhere `<` opens a full IRI.
+    pub(crate) fn read(input: &mut Input<'a>, facets: bool) -> Result<Self, LexFailure> {
+        let window: &[u8] = input;
+        let (Some(&first), second) = (window.first(), window.get(1).copied()) else {
+            return Err(if input.is_partial() {
+                LexFailure::Incomplete
+            } else {
+                LexFailure::Invalid("Manchester token")
+            });
+        };
+        match first {
+            b'"' => Self::attempt(quoted_string(input), "closing quotation mark").map(Self::Quoted),
+            b'<' if !facets => {
+                Self::attempt(full_iri(input), "absolute RFC 3987 IRI").map(Self::Full)
+            }
+            b'@' => Self::language(input),
+            b',' | b'(' | b')' | b'{' | b'}' | b'[' | b']' | b'^' | b'<' | b'>' => {
+                Self::attempt(manchester_punctuation(input), "datatype marker ^^")
+                    .map(Self::Punctuation)
+            }
+            b'_' if second == Some(b':') => {
+                let label = Self::attempt(blank_node_label(input), "anonymous individual label")?;
+                Self::bounded(input, "anonymous individual label")?;
+                let label = core::str::from_utf8(label).expect("a blank label scan is UTF-8");
+                Ok(Self::Blank(label))
+            }
+            b'+' | b'-' | b'.' | b'0'..=b'9' => Self::number_or_name(input),
+            _ => Self::name(input),
+        }
+    }
+
+    /// A number when one ends at a delimiter, else a name (`1st`).
+    fn number_or_name(input: &mut Input<'a>) -> Result<Self, LexFailure> {
+        let start = input.checkpoint();
+        match manchester_number(input) {
+            Ok(number) if Self::bounded(input, "number").is_ok() => {
+                return Ok(Self::Number(number));
+            }
+            Err(ErrMode::Incomplete(_)) => return Err(LexFailure::Incomplete),
+            _ => input.reset(&start),
+        }
+        Self::name(input)
+    }
+
+    fn name(input: &mut Input<'a>) -> Result<Self, LexFailure> {
+        let name = Self::attempt(owl_name(input), "Manchester IRI")?;
+        Self::bounded(input, "Manchester IRI")?;
+        Ok(Self::Name(name))
+    }
+
+    fn language(input: &mut Input<'a>) -> Result<Self, LexFailure> {
+        let tag = Self::attempt(lang_tag(input), "BCP 47 language tag")?;
+        if tag.direction.is_some() {
+            return Err(LexFailure::Invalid("BCP 47 language tag"));
+        }
+        Self::bounded(input, "BCP 47 language tag")?;
+        let tag = core::str::from_utf8(tag.tag).expect("language tags are ASCII");
+        Ok(Self::Language(tag))
+    }
+
+    /// A word-like token must be followed by a delimiter or the end.
+    fn bounded(input: &Input<'a>, expected: &'static str) -> Result<(), LexFailure> {
+        let window: &[u8] = input;
+        match window.first() {
+            Some(&byte) if ManchesterPunctuation::is_delimiter(byte) => Ok(()),
+            Some(&byte) if !byte.is_ascii() && Self::invalid_utf8(window) => Err(LexFailure::Utf8),
+            Some(_) => Err(LexFailure::Invalid(expected)),
+            None if input.is_partial() => Err(LexFailure::Incomplete),
+            None => Ok(()),
+        }
+    }
+
+    /// Whether the scalar starting `window` is not UTF-8.
+    fn invalid_utf8(window: &[u8]) -> bool {
+        let scalar = &window[..window.len().min(4)];
+        match core::str::from_utf8(scalar) {
+            Ok(_) => false,
+            Err(error) => error.valid_up_to() == 0 && error.error_len().is_some(),
+        }
+    }
+
+    pub(crate) fn attempt<T>(
+        result: RdfResult<T>,
+        expected: &'static str,
+    ) -> Result<T, LexFailure> {
+        result.map_err(|error| match error {
+            ErrMode::Incomplete(_) => LexFailure::Incomplete,
+            ErrMode::Backtrack(error) | ErrMode::Cut(error) => {
+                let utf8 = error.context().any(|context| {
+                    matches!(context, StrContext::Label(label) if label.ends_with("_utf8"))
+                });
+                if utf8 {
+                    LexFailure::Utf8
+                } else {
+                    LexFailure::Invalid(expected)
+                }
+            }
+        })
+    }
+}

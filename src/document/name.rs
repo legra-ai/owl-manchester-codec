@@ -3,6 +3,7 @@ use iri_rfc3987::Iri;
 use owl_structural_model::OntologyId;
 use tokio::io::AsyncRead;
 
+use super::lexer::WordForm;
 use super::{DocumentEvent, Kind, ManchesterReader, ReadError, Stage, Token, ontology_body};
 use crate::{
     Name,
@@ -25,7 +26,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         let Kind::Word(word) = token.kind else {
             return Err(ReadError::PrefixDeclaration { offset });
         };
-        let Some(name) = word.strip_suffix(':') else {
+        let Some(name) = word.strip_suffix(':').filter(|name| !name.contains(':')) else {
             return Err(ReadError::PrefixDeclaration { offset });
         };
         if self.prefixes.len() == self.limits.prefixes {
@@ -81,7 +82,9 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             && let Some(datatype) = datatype_keyword(word)
         {
             self.check_iri_limit(datatype.as_str().len(), token.offset)?;
-            self.full_iri(datatype.as_str().to_owned(), token.offset)
+            Ok(Iri::parse(datatype.as_str())
+                .expect("built-in OWL datatype IRI is valid")
+                .into())
         } else {
             self.resolve_iri(token)
         }
@@ -92,7 +95,12 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         match token.kind {
             Kind::FullIri(value) => self.full_iri(value, offset),
             Kind::Word(word) if !reserved(&word) => {
-                let name = AbbreviatedIri::parse(&word).ok_or(ReadError::Syntax {
+                let name = match word.form() {
+                    WordForm::Bare => AbbreviatedIri::of_lexed(&word),
+                    WordForm::Prefixed(colon) => AbbreviatedIri::lexed(&word, colon),
+                    WordForm::Blank => None,
+                };
+                let name = name.ok_or(ReadError::Syntax {
                     expected: "Manchester IRI",
                     offset,
                 })?;
@@ -124,11 +132,14 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         Ok(())
     }
 
-    pub(super) fn full_iri(&self, value: String, offset: usize) -> Result<Iri<String>, ReadError> {
-        Iri::parse_owned(value).map_err(|_| ReadError::Syntax {
-            expected: "absolute RFC 3987 IRI",
-            offset,
-        })
+    /// A full IRI the lexer validated, within the token limit.
+    pub(super) fn full_iri(
+        &self,
+        value: Iri<String>,
+        offset: usize,
+    ) -> Result<Iri<String>, ReadError> {
+        self.check_iri_limit(value.as_str().len(), offset)?;
+        Ok(value)
     }
 }
 
@@ -138,6 +149,6 @@ pub(super) fn resolve_document_name(
 ) -> Option<Iri<String>> {
     match name {
         Name::Full(iri) => Some(iri.into()),
-        Name::Short(short) => prefixes.expand(AbbreviatedIri::parse(short)?).ok(),
+        Name::Short(short) => prefixes.expand(AbbreviatedIri::of_lexed(short)?).ok(),
     }
 }

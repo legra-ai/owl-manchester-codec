@@ -4,7 +4,7 @@ mod support;
 
 use owl_manchester_codec::DocumentEvent;
 use owl_structural_model::OntologyId;
-use support::{DataProperties, iri, kinds};
+use support::{DataProperties, OneByteAtATime, iri, kinds};
 
 const PRIMER: &str = include_str!("w3c/primer-section-13.omn");
 const SPECIFICATION: &str = include_str!("w3c/manchester-section-3.omn");
@@ -73,4 +73,19 @@ async fn specification_quick_reference_round_trips() {
     );
     assert!(written.contains("\nIndividual: _:child1\n"));
     assert_eq!(kinds(&events).len(), 34);
+}
+
+#[tokio::test]
+async fn tokens_split_across_reads_lex_the_same() {
+    let whole = PRIMER_DATA.read(PRIMER).await;
+    let split = PRIMER_DATA
+        .read_from(OneByteAtATime(PRIMER.as_bytes()))
+        .await;
+    assert_eq!(split, whole);
+    let specification = specification();
+    let whole = SPECIFICATION_DATA.read(&specification).await;
+    let split = SPECIFICATION_DATA
+        .read_from(OneByteAtATime(specification.as_bytes()))
+        .await;
+    assert_eq!(split, whole);
 }
