@@ -4,7 +4,7 @@ use rdf_structural_model::LanguageTag;
 use tokio::io::AsyncRead;
 
 use super::{DocumentEvent, Kind, ManchesterReader, ReadError, Stage, Token};
-use crate::literal::numeric_literal;
+use crate::literal::NumberLiteral;
 
 const ANNOTATION_DEPTH: usize = 64;
 
@@ -149,7 +149,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         let offset = token.offset;
         let literal = match token.kind {
             Kind::Quoted(lexical) => self.quoted_literal(lexical).await?,
-            Kind::Word(ref word) if let Some(literal) = numeric_literal(word) => literal,
+            Kind::Number(ref lexical, kind) => NumberLiteral::new(lexical, kind).literal(),
             _ => {
                 return self
                     .resolve_individual(token, anonymous_keyword)
@@ -180,12 +180,11 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                     offset: adjacent,
                 })
             }
-            Kind::Word(ref word) if let Some(tag) = word.strip_prefix('@') => {
-                let language =
-                    LanguageTag::try_new(tag.to_owned()).map_err(|_| ReadError::Syntax {
-                        expected: "BCP 47 language tag",
-                        offset: suffix.offset,
-                    })?;
+            Kind::Language(tag) => {
+                let language = LanguageTag::try_new(tag).map_err(|_| ReadError::Syntax {
+                    expected: "BCP 47 language tag",
+                    offset: suffix.offset,
+                })?;
                 Ok(OwlLiteral::language_tagged(lexical, language))
             }
             _ => Err(ReadError::Syntax {

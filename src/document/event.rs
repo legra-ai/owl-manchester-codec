@@ -51,7 +51,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 }
                 continue;
             }
-            return self.dispatch_event(keyword, offset).await;
+            return self.dispatch_event(keyword.into_string(), offset).await;
         }
     }
 

@@ -10,10 +10,13 @@ mod parse_error;
 mod parser;
 mod prefixes;
 mod render;
+mod tokens;
 mod writer;
 
+pub(crate) use class_expression::parse_class_tokens;
 pub use class_expression::{parse_class_expression, parse_class_expression_with_scope};
 pub use data_range::parse_data_range;
+pub(crate) use data_range::parse_data_range_tokens;
 pub use document::{DocumentEvent, DocumentLimits, ManchesterReader, ReadError};
 pub use limits::Limits;
 pub(crate) use limits::MAX_DEPTH;

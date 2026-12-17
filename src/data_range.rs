@@ -1,6 +1,7 @@
 use iri_rfc3987::Iri;
 use owl_structural_model::{ConstrainingFacet, DataRange, FacetRestriction, OwlDatatype};
 
+use crate::tokens::TokenBuffer;
 use crate::{Kind, Limits, Name, NameRole, ParseError, Parser, Token, reserved};
 
 /// Parse one complete, bounded Manchester data range.
@@ -15,7 +16,21 @@ pub fn parse_data_range(
     limits: Limits,
     resolve: impl FnMut(Name<'_>, NameRole) -> Option<Iri<String>>,
 ) -> Result<DataRange, ParseError> {
-    let mut parser = Parser::new(input, limits, None, resolve)?;
+    limits.admit(input.len())?;
+    let mut tokens = TokenBuffer::default();
+    tokens.lex_text(input)?;
+    parse_data_range_tokens(&tokens, input.len(), limits, resolve)
+}
+
+/// Parse a data range from tokens lexed from `span` source bytes.
+pub(crate) fn parse_data_range_tokens(
+    tokens: &TokenBuffer,
+    span: usize,
+    limits: Limits,
+    resolve: impl FnMut(Name<'_>, NameRole) -> Option<Iri<String>>,
+) -> Result<DataRange, ParseError> {
+    limits.admit(span)?;
+    let mut parser = Parser::new(tokens, span, limits, None, resolve);
     let range = parser.data_range(0)?;
     parser.require_end("end of data range")?;
     Ok(range)
@@ -66,7 +81,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
             Kind::Open => {
                 let range = self.data_range(self.descend(depth, token.offset)?)?;
                 let close = self.take()?;
-                if close.kind != Kind::Close {
+                if !matches!(close.kind, Kind::Close) {
                     return Err(ParseError::Syntax {
                         expected: "closing parenthesis",
                         offset: close.offset,
@@ -77,9 +92,9 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
             Kind::OpenEnumeration => self.data_enumeration(),
             _ => {
                 let datatype = self.datatype(token)?;
-                let next = self.skip_space();
-                if self.input.as_bytes().get(next) == Some(&b'[') {
-                    self.cursor = next + 1;
+                let next = self.peek()?;
+                if next.kind == Kind::OpenFacet {
+                    self.cursor = next.next;
                     self.datatype_restriction(datatype)
                 } else {
                     Ok(DataRange::datatype(datatype))
@@ -114,18 +129,17 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
             let facet = self.facet()?;
             let value = self.literal()?;
             restrictions.push(FacetRestriction::new(facet, value));
-            let offset = self.skip_space();
-            match self.input.as_bytes().get(offset) {
-                Some(b',') => self.cursor = offset + 1,
-                Some(b']') => {
-                    self.cursor = offset + 1;
+            let delimiter = self.take()?;
+            match delimiter.kind {
+                Kind::Comma => {}
+                Kind::CloseFacet => {
                     return DataRange::datatype_restriction(datatype, restrictions)
                         .map_err(ParseError::Structure);
                 }
                 _ => {
                     return Err(ParseError::Syntax {
                         expected: "comma or closing facet bracket",
-                        offset,
+                        offset: delimiter.offset,
                     });
                 }
             }
@@ -133,32 +147,18 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
     }
 
     fn facet(&mut self) -> Result<Iri<String>, ParseError> {
-        let offset = self.skip_space();
-        let tail = &self.input[offset..];
-        // Comparison symbols are scanned only here. A '<' elsewhere can
-        // introduce a full IRI, including a literal's datatype.
-        let spelling = if tail.starts_with(['<', '>']) {
-            let length = if tail.as_bytes().get(1) == Some(&b'=') {
-                2
-            } else {
-                1
-            };
-            self.cursor = offset + length;
-            &tail[..length]
-        } else if matches!(tail.as_bytes().first(), Some(b']')) {
-            return Err(ParseError::Syntax {
-                expected: "datatype facet",
-                offset,
-            });
-        } else {
-            let token = self.take()?;
-            let Kind::Word(word) = token.kind else {
+        let token = self.take()?;
+        let offset = token.offset;
+        // The lexer reads `<` and `>` as comparators only inside `[` … `]`;
+        // elsewhere `<` introduces a full IRI, including a datatype's.
+        let spelling = match token.kind {
+            Kind::Facet(spelling) | Kind::Word(spelling) => spelling,
+            _ => {
                 return Err(ParseError::Syntax {
                     expected: "datatype facet",
                     offset,
                 });
-            };
-            word
+            }
         };
         let facet = FACETS
             .iter()
@@ -180,7 +180,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
                 self.resolve_full(datatype.as_str(), NameRole::Datatype, token.offset)
             }
             Kind::Word(word) if !reserved(word) => self.resolve(token, NameRole::Datatype),
-            Kind::Full(_) => self.resolve(token, NameRole::Datatype),
+            Kind::Full(_) | Kind::Prefixed { .. } => self.resolve(token, NameRole::Datatype),
             _ => Err(ParseError::Syntax {
                 expected: "datatype",
                 offset: token.offset,

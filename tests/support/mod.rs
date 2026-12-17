@@ -2,7 +2,12 @@
 // Each integration test crate uses a different subset of this harness.
 #![allow(dead_code)]
 
-use std::{collections::HashMap, num::NonZeroUsize};
+use std::{
+    collections::HashMap,
+    num::NonZeroUsize,
+    pin::Pin,
+    task::{Context, Poll},
+};
 
 use iri_rfc3987::Iri;
 use owl_manchester_codec::{
@@ -10,6 +15,7 @@ use owl_manchester_codec::{
     RenderLimits,
 };
 use owl_structural_model::Axiom;
+use tokio::io::{AsyncRead, ReadBuf};
 
 pub const SCOPE: &str = "urn:document-scope";
 
@@ -50,8 +56,13 @@ impl DataProperties {
     }
 
     pub async fn read(self, text: &str) -> Vec<DocumentEvent> {
+        self.read_from(text.as_bytes()).await
+    }
+
+    /// Read every event from `source`.
+    pub async fn read_from(self, source: impl AsyncRead + Unpin) -> Vec<DocumentEvent> {
         let mut reader = ManchesterReader::new(
-            text.as_bytes(),
+            source,
             DocumentLimits {
                 token_bytes: size(4096),
                 prefixes: 8,
@@ -134,4 +145,22 @@ pub fn kinds(events: &[DocumentEvent]) -> std::collections::BTreeSet<&'static st
             _ => None,
         })
         .collect()
+}
+
+/// A source that yields one byte per read, so every token longer than one
+/// byte crosses a read boundary.
+pub struct OneByteAtATime<'a>(pub &'a [u8]);
+
+impl AsyncRead for OneByteAtATime<'_> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        if let Some((&first, rest)) = self.0.split_first() {
+            buffer.put_slice(&[first]);
+            self.0 = rest;
+        }
+        Poll::Ready(Ok(()))
+    }
 }

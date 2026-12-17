@@ -24,7 +24,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
     pub(crate) fn conjunction(&mut self, depth: usize) -> Result<ClassExpression, ParseError> {
         let start = self.cursor;
         let head = self.take()?;
-        let that = matches!(head.kind, Kind::Full(_) | Kind::Word(_)) && self.word("that")?;
+        let that = head.kind.is_name() && self.word("that")?;
         let (first, form) = if that {
             let class = self.resolve(head, NameRole::Class)?;
             (ClassExpression::named(class), PrimaryForm::Restriction)
@@ -63,7 +63,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
             Kind::Open if form == PrimaryForm::Any => {
                 let expression = self.disjunction(self.descend(depth, first.offset)?)?;
                 let close = self.take()?;
-                if close.kind != Kind::Close {
+                if !matches!(close.kind, Kind::Close) {
                     return Err(ParseError::Syntax {
                         expected: "closing parenthesis",
                         offset: close.offset,
@@ -76,7 +76,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
                 let property = self.take()?;
                 self.restriction(property, depth, true, PrimaryForm::Restriction)?
             }
-            Kind::Full(_) | Kind::Word(_) => self.restriction(first, depth, false, form)?,
+            kind if kind.is_name() => self.restriction(first, depth, false, form)?,
             _ => {
                 return Err(ParseError::Syntax {
                     expected: match form {
@@ -127,7 +127,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
                 });
             }
         };
-        self.cursor = operator.end;
+        self.cursor = operator.next;
         if inverse || matches!(restriction, Restriction::HasSelf) {
             let iri = self.resolve(property, NameRole::ObjectProperty)?;
             let property = if inverse {

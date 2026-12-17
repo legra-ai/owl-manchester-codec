@@ -1,15 +1,27 @@
-use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
+//! The document lexer: Manchester tokens read by [`rdf_winnow`] from the
+//! document bytes.
+
+use iri_rfc3987::Iri;
+use rdf_winnow::owl::{ManchesterPunctuation, OwlName, OwlNumberKind, owl_comment};
+use tokio::io::AsyncRead;
 
 use super::ReadError;
+use crate::tokens::{LexFailure, Lexeme, TokenBuffer};
 
 mod operand;
-use crate::literal::is_quoted_escape;
+mod source;
+mod word;
+
 pub(super) use operand::Operand;
+use source::Source;
+pub(super) use word::{Word, WordForm};
 
 pub(super) enum Kind {
-    FullIri(String),
-    Word(String),
+    FullIri(Iri<String>),
+    Word(Word),
     Quoted(String),
+    Number(String, OwlNumberKind),
+    Language(String),
     DatatypeMarker,
     Comma,
     OpenGroup,
@@ -23,245 +35,104 @@ pub(super) struct Token {
 }
 
 pub(super) struct Lexer<R> {
-    source: BufReader<R>,
-    limit: usize,
-    offset: usize,
-    eof: bool,
+    source: Source<R>,
+    /// Tokens of the class or data-range operand read last.
+    pub(super) operand: TokenBuffer,
+}
+
+impl Kind {
+    /// The header token for `lexeme`, if it is one.
+    fn of(lexeme: Lexeme<'_>) -> Option<Self> {
+        Some(match lexeme {
+            Lexeme::Full(iri) => Self::FullIri(iri.to_owned()),
+            Lexeme::Name(OwlName::Bare(word)) => Self::Word(Word::bare(word)),
+            Lexeme::Name(OwlName::Prefixed(name)) => Self::Word(Word::prefixed(name)),
+            Lexeme::Quoted(quoted) => Self::Quoted(quoted.value().into_owned()),
+            Lexeme::Number(number) => Self::Number(number.lexical().to_owned(), number.kind()),
+            Lexeme::Language(tag) => Self::Language(tag.to_owned()),
+            Lexeme::Punctuation(punctuation) => match punctuation {
+                ManchesterPunctuation::Comma => Self::Comma,
+                ManchesterPunctuation::OpenParen => Self::OpenGroup,
+                ManchesterPunctuation::OpenBrace => Self::OpenEnumeration,
+                ManchesterPunctuation::OpenBracket => Self::OpenFacet,
+                ManchesterPunctuation::DatatypeMarker => Self::DatatypeMarker,
+                _ => return None,
+            },
+            Lexeme::Blank(label) => Self::Word(Word::blank(label)),
+        })
+    }
 }
 
 impl<R: AsyncRead + Unpin> Lexer<R> {
     pub fn new(source: R, capacity: usize, limit: usize) -> Self {
         Self {
-            source: BufReader::with_capacity(capacity, source),
-            limit,
-            offset: 0,
-            eof: false,
+            source: Source::new(source, capacity, limit),
+            operand: TokenBuffer::default(),
         }
     }
 
     pub fn offset(&self) -> usize {
-        self.offset
+        self.source.offset()
     }
 
     pub async fn next(&mut self) -> Result<Option<Token>, ReadError> {
-        while let Some(byte) = self.peek().await? {
-            let offset = self.offset;
-            let kind = match byte {
-                b' ' | b'\t' | b'\r' | b'\n' => {
-                    self.skip_whitespace().await?;
-                    continue;
-                }
-                b'#' => {
-                    self.take_until(offset, |byte| matches!(byte, b'\r' | b'\n'))
-                        .await?;
-                    continue;
-                }
-                b',' | b'(' | b'{' | b'[' => {
-                    self.advance();
-                    match byte {
-                        b',' => Kind::Comma,
-                        b'(' => Kind::OpenGroup,
-                        b'{' => Kind::OpenEnumeration,
-                        _ => Kind::OpenFacet,
-                    }
-                }
-                b'"' => Kind::Quoted(self.quoted(offset).await?),
-                b'^' => {
-                    self.advance();
-                    if self.peek().await? != Some(b'^') {
-                        return Err(ReadError::Syntax {
-                            expected: "datatype marker ^^",
-                            offset,
-                        });
-                    }
-                    self.advance();
-                    Kind::DatatypeMarker
-                }
-                b'<' => {
-                    self.advance();
-                    let value = self.take_until(offset, |byte| byte == b'>').await?;
-                    if self.peek().await? != Some(b'>') {
-                        return Err(ReadError::Syntax {
-                            expected: "closing IRI bracket",
-                            offset,
-                        });
-                    }
-                    self.advance();
-                    Kind::FullIri(value)
-                }
-                byte if delimiter(byte) => {
-                    return Err(ReadError::Syntax {
-                        expected: "header token",
-                        offset,
-                    });
-                }
-                _ => Kind::Word(self.take_until(offset, delimiter).await?),
-            };
-            return Ok(Some(Token { kind, offset }));
+        if self.skip_blank().await?.is_none() {
+            return Ok(None);
         }
-        Ok(None)
+        let offset = self.source.offset();
+        let kind = self
+            .source
+            .lex(|input| Lexeme::read(input, false).map(Kind::of))
+            .await?
+            .map_err(|failure| Self::failure(failure, "header token", offset))?
+            .ok_or(ReadError::Syntax {
+                expected: "header token",
+                offset,
+            })?;
+        Ok(Some(Token { kind, offset }))
+    }
+
+    /// The error for a failed lexeme at `offset`.
+    fn failure(failure: LexFailure, expected: &'static str, offset: usize) -> ReadError {
+        match failure {
+            LexFailure::Utf8 => ReadError::Utf8 { offset },
+            LexFailure::Invalid(expected) => ReadError::Syntax { expected, offset },
+            LexFailure::Incomplete => ReadError::Syntax { expected, offset },
+        }
+    }
+
+    /// Skip whitespace and comments. Returns the next byte, unread.
+    async fn skip_blank(&mut self) -> Result<Option<u8>, ReadError> {
+        loop {
+            let next = self.source.skip_whitespace().await?;
+            if next != Some(b'#') {
+                return Ok(next);
+            }
+            let offset = self.source.offset();
+            self.source
+                .lex(|input| Lexeme::attempt(owl_comment(input).map(|_| ()), "comment"))
+                .await?
+                .map_err(|failure| Self::failure(failure, "comment", offset))?;
+        }
     }
 
     /// Consume a comma after optional whitespace and comments, leaving any
-    /// other token unread for a following raw operand capture.
+    /// other token unread.
     pub async fn skip_comma(&mut self) -> Result<bool, ReadError> {
-        while let Some(byte) = self.peek().await? {
-            match byte {
-                b' ' | b'\t' | b'\r' | b'\n' => self.advance(),
-                b'#' => {
-                    let offset = self.offset;
-                    self.take_until(offset, |byte| matches!(byte, b'\r' | b'\n'))
-                        .await?;
-                }
-                b',' => {
-                    self.advance();
-                    return Ok(true);
-                }
-                _ => return Ok(false),
-            }
+        if self.skip_blank().await? != Some(b',') {
+            return Ok(false);
         }
-        Ok(false)
+        self.source.consume(1);
+        Ok(true)
     }
 
+    /// A `^^` or language tag directly after a literal.
     pub async fn literal_suffix(&mut self) -> Result<Option<Token>, ReadError> {
-        if matches!(self.peek().await?, Some(b'@' | b'^')) {
+        let window = self.source.window().await?;
+        if matches!(window.first(), Some(b'@' | b'^')) {
             self.next().await
         } else {
             Ok(None)
         }
     }
-
-    async fn quoted(&mut self, offset: usize) -> Result<String, ReadError> {
-        self.advance();
-        let mut payload = Vec::new();
-        let start = self.offset;
-        let mut escaped = false;
-        while let Some(byte) = self.peek().await? {
-            if !escaped && byte == b'"' {
-                self.advance();
-                return String::from_utf8(payload).map_err(|_| ReadError::Utf8 { offset });
-            }
-            if self.offset - start == self.limit {
-                return Err(ReadError::TokenLimit {
-                    limit: self.limit,
-                    offset,
-                });
-            }
-            if escaped {
-                if !is_quoted_escape(char::from(byte)) {
-                    return Err(ReadError::Syntax {
-                        expected: "escaped quotation mark or backslash",
-                        offset: self.offset - 1,
-                    });
-                }
-                payload.push(byte);
-                escaped = false;
-            } else if byte == b'\\' {
-                escaped = true;
-            } else {
-                payload.push(byte);
-            }
-            self.advance();
-        }
-        Err(ReadError::Syntax {
-            expected: "closing quotation mark",
-            offset,
-        })
-    }
-
-    async fn peek(&mut self) -> Result<Option<u8>, ReadError> {
-        if self.eof {
-            return Ok(None);
-        }
-        let byte = self
-            .source
-            .fill_buf()
-            .await
-            .map_err(ReadError::Io)?
-            .first()
-            .copied();
-        self.eof = byte.is_none();
-        Ok(byte)
-    }
-
-    fn advance(&mut self) {
-        self.source.consume(1);
-        self.offset += 1;
-    }
-
-    async fn take_until(
-        &mut self,
-        offset: usize,
-        stop: impl Fn(u8) -> bool,
-    ) -> Result<String, ReadError> {
-        let mut token = Vec::new();
-        while !self.eof {
-            let buffer = self.source.fill_buf().await.map_err(ReadError::Io)?;
-            if buffer.is_empty() {
-                self.eof = true;
-                break;
-            }
-            let run = buffer
-                .iter()
-                .position(|&byte| stop(byte))
-                .unwrap_or(buffer.len());
-            if run > self.limit - token.len() {
-                return Err(ReadError::TokenLimit {
-                    limit: self.limit,
-                    offset,
-                });
-            }
-            token.extend_from_slice(&buffer[..run]);
-            let stopped = run < buffer.len();
-            self.source.consume(run);
-            self.offset += run;
-            if stopped {
-                break;
-            }
-        }
-        String::from_utf8(token).map_err(|_| ReadError::Utf8 { offset })
-    }
-
-    /// Consume a run of whitespace bytes from the buffered input.
-    async fn skip_whitespace(&mut self) -> Result<(), ReadError> {
-        while !self.eof {
-            let buffer = self.source.fill_buf().await.map_err(ReadError::Io)?;
-            if buffer.is_empty() {
-                self.eof = true;
-                break;
-            }
-            let run = buffer
-                .iter()
-                .position(|&byte| !matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
-                .unwrap_or(buffer.len());
-            let stopped = run < buffer.len();
-            self.source.consume(run);
-            self.offset += run;
-            if stopped {
-                break;
-            }
-        }
-        Ok(())
-    }
-}
-
-fn delimiter(byte: u8) -> bool {
-    matches!(
-        byte,
-        b' ' | b'\t'
-            | b'\r'
-            | b'\n'
-            | b'#'
-            | b'<'
-            | b'>'
-            | b'"'
-            | b'('
-            | b')'
-            | b'['
-            | b']'
-            | b'{'
-            | b'}'
-            | b','
-            | b'^'
-    )
 }

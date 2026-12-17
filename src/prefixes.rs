@@ -55,13 +55,12 @@ impl StandardPrefix {
         Self::of(label).is_none_or(|fixed| fixed.namespace() == namespace.as_str())
     }
 
-    /// The full IRI text of `prefix:local` for a lexically valid local name.
-    pub(crate) fn expand(self, local: &str) -> String {
-        let namespace = self.namespace();
-        let mut text = String::with_capacity(namespace.len() + local.len());
-        text.push_str(namespace);
-        text.push_str(local);
-        text
+    /// The IRI of `prefix:local` for a local name the lexer validated.
+    pub(crate) fn iri(self, local: &str) -> Iri<String> {
+        Iri::parse(self.namespace())
+            .expect("standard namespaces are absolute IRIs")
+            .with_suffix(local)
+            .expect("a SPARQL 1.0 local name extends a standard namespace")
     }
 }
 
@@ -75,13 +74,25 @@ pub(crate) struct AbbreviatedIri<'a> {
 }
 
 impl<'a> AbbreviatedIri<'a> {
-    pub(crate) fn parse(word: &'a str) -> Option<Self> {
-        let (prefix, local) = word.split_once(':').unwrap_or(("", word));
-        if !prefix.is_empty() && !Self::usable_label(prefix) {
+    /// A prefixed name the lexer read, split at `colon`: both parts are
+    /// lexically valid, so only the label's reservation is checked.
+    pub(crate) fn lexed(text: &'a str, colon: usize) -> Option<Self> {
+        let (prefix, local) = (&text[..colon], &text[colon + 1..]);
+        if !prefix.is_empty() && (reserved(prefix) || frame_keyword(prefix)) {
             return None;
         }
-        LOCAL_GRAMMAR.validate(local).ok()?;
         Some(Self { prefix, local })
+    }
+
+    /// A name the lexer read: a bare simple IRI or `prefix:local`.
+    pub(crate) fn of_lexed(text: &'a str) -> Option<Self> {
+        match text.find(':') {
+            Some(colon) => Self::lexed(text, colon),
+            None => Some(Self {
+                prefix: "",
+                local: text,
+            }),
+        }
     }
 
     /// Whether a non-empty label can be declared and read back.
@@ -115,12 +126,17 @@ pub(crate) enum PrefixRejection {
 #[derive(Debug)]
 pub(crate) struct DocumentPrefixes {
     map: PrefixMap,
+    /// The same bindings as `map`, with parsed namespaces that expansion
+    /// extends without parsing them again. Bounded by the prefix limit plus
+    /// the standard prefixes.
+    namespaces: Vec<(String, Iri<String>)>,
 }
 
 impl DocumentPrefixes {
     pub(crate) fn new() -> Self {
         Self {
             map: PrefixMap::new(RedeclarationPolicy::Reject),
+            namespaces: Vec::new(),
         }
     }
 
@@ -149,6 +165,7 @@ impl DocumentPrefixes {
     ) -> Result<(), PrefixRejection> {
         self.check(name, &namespace)?;
         let label = PrefixLabel::try_new(name.to_owned()).map_err(|_| PrefixRejection::Invalid)?;
+        self.namespaces.push((name.to_owned(), namespace.clone()));
         self.map
             .declare(label, namespace)
             .map(|_| ())
@@ -164,6 +181,8 @@ impl DocumentPrefixes {
                     .expect("standard prefix labels are PN_PREFIX");
                 let namespace = Iri::parse_owned(prefix.namespace().to_owned())
                     .expect("standard namespaces are absolute IRIs");
+                self.namespaces
+                    .push((prefix.label().to_owned(), namespace.clone()));
                 self.map
                     .declare(label, namespace)
                     .expect("an undeclared label binds");
@@ -171,8 +190,21 @@ impl DocumentPrefixes {
         }
     }
 
+    /// Expand a name whose parts the lexer validated: the namespace's last
+    /// component is read again with the local name, nothing else.
     pub(crate) fn expand(&self, name: AbbreviatedIri<'_>) -> Result<Iri<String>, ExpansionError> {
-        self.map.expand(name.prefix, name.local, SYNTAX)
+        let (_, namespace) = self
+            .namespaces
+            .iter()
+            .find(|(label, _)| label == name.prefix)
+            .ok_or_else(|| ExpansionError::UnknownPrefix {
+                prefix: name.prefix.to_owned(),
+            })?;
+        namespace
+            .with_suffix(name.local)
+            .map_err(|_| ExpansionError::InvalidIri {
+                text: format!("{}{}", namespace.as_str(), name.local),
+            })
     }
 
     /// Write `iri` as a prefixed name when a declared namespace allows it,

@@ -3,11 +3,11 @@ use owl_structural_model::{
 };
 use tokio::io::AsyncRead;
 
+use super::lexer::WordForm;
 use super::{
     DocumentEvent, Kind, ManchesterReader, ReadError, Stage, Token,
     annotation::IndividualOrLiteral, operand::AnnotatedClass, unannotated_list_operand,
 };
-use crate::prefixes::LOCAL_GRAMMAR;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum IndividualRelation {
@@ -157,16 +157,15 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         anonymous_keyword: &'static str,
     ) -> Result<Individual, ReadError> {
         if let Kind::Word(word) = &token.kind
-            && let Some(label) = word.strip_prefix("_:")
+            && word.form() == WordForm::Blank
         {
+            // The lexer read the label as a blank node label.
+            let label = &word[2..];
             let offset = token.offset;
             let invalid_label = || ReadError::Syntax {
                 expected: "anonymous individual label",
                 offset,
             };
-            if LOCAL_GRAMMAR.validate(label).is_err() {
-                return Err(invalid_label());
-            }
             let scope = self
                 .blank_scope
                 .as_ref()

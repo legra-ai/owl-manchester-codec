@@ -1,32 +1,18 @@
 use iri_rfc3987::Iri;
 
-use crate::{Limits, MAX_DEPTH, Name, NameRole, ParseError};
+use crate::tokens::Kind;
+use crate::tokens::TokenBuffer;
+use crate::{Limits, Name, NameRole, ParseError};
 
 pub(crate) struct Parser<'a, F> {
-    pub(crate) input: &'a str,
+    pub(crate) tokens: &'a TokenBuffer,
+    /// Index of the next token.
     pub(crate) cursor: usize,
+    /// Source offset reported for the end of input.
+    pub(crate) end_offset: usize,
     pub(crate) limits: Limits,
     pub(crate) blank_scope: Option<&'a Iri<String>>,
     pub(crate) resolve: F,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind<'a> {
-    Open,
-    Close,
-    OpenEnumeration,
-    CloseEnumeration,
-    Comma,
-    Full(&'a str),
-    Word(&'a str),
-    End,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct Token<'a> {
-    pub(crate) kind: Kind<'a>,
-    pub(crate) offset: usize,
-    pub(crate) end: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -47,32 +33,28 @@ pub(crate) enum Restriction {
 }
 
 impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
+    /// A parser over tokens lexed from `source_bytes` bytes of input that
+    /// [`Limits::admit`] accepted.
     pub(crate) fn new(
-        input: &'a str,
+        tokens: &'a TokenBuffer,
+        source_bytes: usize,
         limits: Limits,
         blank_scope: Option<&'a Iri<String>>,
         resolve: F,
-    ) -> Result<Self, ParseError> {
-        if input.len() > limits.input_bytes.get() {
-            return Err(ParseError::InputLimit {
-                limit: limits.input_bytes.get(),
-            });
-        }
-        if limits.depth > MAX_DEPTH {
-            return Err(ParseError::InvalidDepth);
-        }
-        Ok(Self {
-            input,
+    ) -> Self {
+        Self {
+            tokens,
             cursor: 0,
+            end_offset: source_bytes,
             limits,
             blank_scope,
             resolve,
-        })
+        }
     }
 
     pub(crate) fn require_end(&self, expected: &'static str) -> Result<(), ParseError> {
         let trailing = self.peek()?;
-        if trailing.kind != Kind::End {
+        if !matches!(trailing.kind, Kind::End) {
             return Err(ParseError::Syntax {
                 expected,
                 offset: trailing.offset,
