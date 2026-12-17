@@ -69,6 +69,18 @@ impl Corpus {
         .unwrap();
     }
 
+    /// A corpus holding text that a subject wrote for `classes` classes.
+    pub fn from_written(classes: usize, written: Vec<u8>) -> Self {
+        let text = String::from_utf8(written).expect("Manchester output is UTF-8");
+        Self { classes, text }
+    }
+
+    /// Frames in the generated text: one class and one individual per class,
+    /// the object and data properties, and the label annotation property.
+    pub fn frames(&self) -> usize {
+        self.classes * 2 + Self::OBJECT_PROPERTIES + Self::DATA_PROPERTIES + 1
+    }
+
     pub fn classes(&self) -> usize {
         self.classes
     }
