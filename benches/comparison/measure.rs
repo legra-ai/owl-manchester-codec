@@ -110,6 +110,20 @@ impl Measurement {
     }
 }
 
+impl Measurement {
+    pub fn subject(&self) -> Subject {
+        self.subject
+    }
+
+    pub fn nanos(&self) -> u128 {
+        self.best.as_nanos()
+    }
+
+    pub fn peak_bytes(&self) -> usize {
+        self.peak_bytes
+    }
+}
+
 impl fmt::Display for Measurement {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let seconds = self.best.as_secs_f64();

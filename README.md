@@ -173,9 +173,14 @@ coverage document does the same for all 37 OWL 2 axiom kinds. See
 
 `cargo bench --bench comparison` compares the reader and writer with the
 Rust crates that read Manchester syntax: the nom reader and writer of
-[horned-owl](https://crates.io/crates/horned-owl) 7.1 and the pest reader of
-[horned-pest](https://crates.io/crates/horned-pest) 0.2. They are
-dev-dependencies only. The benchmark generates a 5.7 MB ontology with 20,000
+[horned-owl](https://crates.io/crates/horned-owl) 7.1, the pest reader of
+[horned-pest](https://crates.io/crates/horned-pest) 0.2 and the syntax-tree
+reader of [tree-sitter-owl-ms](https://crates.io/crates/tree-sitter-owl-ms)
+1.5, the grammar of the owl-ms language server. They are dev-dependencies
+only. Before measuring, the benchmark asserts that every reader sees the same
+axioms (frames, for the syntax-tree reader) and that every writer's output
+reads back to them. The C heap of tree-sitter is routed through the tracking
+allocator. The benchmark generates a 5.7 MB ontology with 20,000
 classes and individuals and 220,097 axioms: labels, named and restriction
 superclasses, unions, disjointness, types and facts. Set `BENCH_CLASSES` to
 change its size. Times are the best of five runs. Peak heap is the largest
@@ -190,12 +195,20 @@ Results on an Apple M3 Max with Rust nightly 1.102:
 | read, owl-manchester-codec, events collected | 164 ms | 33.4 MiB/s | 187.0 MiB |
 | read, horned-owl 7.1 | 462 ms | 11.8 MiB/s | 58.8 MiB |
 | read, horned-pest 0.2 | 1,802 ms | 3.0 MiB/s | 382.3 MiB |
+| read, tree-sitter-owl-ms 1.5, syntax tree only | 533 ms | 10.3 MiB/s | 230.0 MiB |
 | write, owl-manchester-codec | 46 ms | 118.4 MiB/s | 23.5 MiB |
 | write, horned-owl 7.1 | 103 ms | 52.9 MiB/s | 50.0 MiB |
 
 The streamed reader keeps its memory bounded. When every event is
 collected, each axiom owns its IRI strings, so the collection takes more
 memory than horned-owl, which interns IRIs.
+
+`BENCH_RESULTS=<path>` writes the measurements as a TSV table. The weekly
+`Competitor watch` workflow updates the competitors to their latest
+compatible releases, runs the benchmark three times and opens an issue when a
+competitor is both faster and smaller by more than 10 %
+(`scripts/competitor_watch.py`). Dependabot keeps the competitor
+dev-dependencies current.
 
 ## Standards and conformance targets
 

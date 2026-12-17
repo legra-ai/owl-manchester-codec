@@ -12,7 +12,7 @@ use owl_manchester_codec::{
 };
 use tokio::runtime::Runtime;
 
-use crate::corpus::Corpus;
+use crate::{corpus::Corpus, tree_sitter::TreeSitter};
 
 type HornedOntology = ComponentMappedOntology<RcStr, RcAnnotatedComponent>;
 
@@ -23,8 +23,41 @@ pub enum Subject {
     ManchesterCodecReadCollect,
     HornedOwlRead,
     HornedPestRead,
+    TreeSitterRead,
     ManchesterCodecWrite,
     HornedOwlWrite,
+}
+
+/// A group of subjects that do the same work on the same corpus.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Operation {
+    Read,
+    Write,
+}
+
+impl Operation {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Write => "write",
+        }
+    }
+}
+
+/// Which side of the comparison a subject is on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Ours,
+    Competitor,
+}
+
+impl Side {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ours => "ours",
+            Self::Competitor => "competitor",
+        }
+    }
 }
 
 /// The parsed input a writer starts from, prepared outside the measurement.
@@ -35,11 +68,12 @@ pub enum Input {
 }
 
 impl Subject {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::ManchesterCodecRead,
         Self::ManchesterCodecReadCollect,
         Self::HornedOwlRead,
         Self::HornedPestRead,
+        Self::TreeSitterRead,
         Self::ManchesterCodecWrite,
         Self::HornedOwlWrite,
     ];
@@ -56,8 +90,40 @@ impl Subject {
             Self::ManchesterCodecReadCollect => "read  owl-manchester-codec+Vec",
             Self::HornedOwlRead => "read  horned-owl 7.1 (nom)",
             Self::HornedPestRead => "read  horned-pest 0.2",
+            Self::TreeSitterRead => "read  tree-sitter-owl-ms 1.5",
             Self::ManchesterCodecWrite => "write owl-manchester-codec",
             Self::HornedOwlWrite => "write horned-owl 7.1",
+        }
+    }
+
+    /// The stable name of the subject in the `BENCH_RESULTS` table.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ManchesterCodecRead => "owl-manchester-codec",
+            Self::ManchesterCodecReadCollect => "owl-manchester-codec+Vec",
+            Self::HornedOwlRead => "horned-owl",
+            Self::HornedPestRead => "horned-pest",
+            Self::TreeSitterRead => "tree-sitter-owl-ms",
+            Self::ManchesterCodecWrite => "owl-manchester-codec",
+            Self::HornedOwlWrite => "horned-owl",
+        }
+    }
+
+    /// The operation whose subjects share a corpus and are compared.
+    pub fn operation(self) -> Operation {
+        match self {
+            Self::ManchesterCodecWrite | Self::HornedOwlWrite => Operation::Write,
+            _ => Operation::Read,
+        }
+    }
+
+    /// Whether the subject is this crate or a competitor.
+    pub fn side(self) -> Side {
+        match self {
+            Self::ManchesterCodecRead
+            | Self::ManchesterCodecReadCollect
+            | Self::ManchesterCodecWrite => Side::Ours,
+            _ => Side::Competitor,
         }
     }
 
@@ -76,6 +142,7 @@ impl Subject {
             (Self::ManchesterCodecReadCollect, _) => Codec::new().events(corpus).len(),
             (Self::HornedOwlRead, _) => Horned::read(corpus).i().into_iter().count(),
             (Self::HornedPestRead, _) => Horned::read_pest(corpus).i().into_iter().count(),
+            (Self::TreeSitterRead, _) => TreeSitter::frames(corpus.text()),
             (Self::ManchesterCodecWrite, Input::Events(events)) => Codec::new().write(events),
             (Self::HornedOwlWrite, Input::Ontology(ontology)) => Horned::write(ontology),
             _ => unreachable!("prepare supplies the matching input"),
@@ -88,12 +155,12 @@ impl Subject {
     }
 }
 
-struct Codec {
+pub(crate) struct Codec {
     runtime: Runtime,
 }
 
 impl Codec {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             runtime: tokio::runtime::Builder::new_current_thread()
                 .build()
@@ -131,7 +198,7 @@ impl Codec {
         )
     }
 
-    fn count(&self, corpus: &Corpus) -> usize {
+    pub(crate) fn count(&self, corpus: &Corpus) -> usize {
         self.runtime.block_on(async {
             let mut reader = Self::reader(corpus.text());
             let mut axioms = 0;
@@ -142,7 +209,7 @@ impl Codec {
         })
     }
 
-    fn events(&self, corpus: &Corpus) -> Vec<DocumentEvent> {
+    pub(crate) fn events(&self, corpus: &Corpus) -> Vec<DocumentEvent> {
         self.runtime.block_on(async {
             let mut reader = Self::reader(corpus.text());
             let mut events = Vec::new();
@@ -154,6 +221,10 @@ impl Codec {
     }
 
     fn write(&self, events: &[DocumentEvent]) -> usize {
+        self.render(events).len()
+    }
+
+    pub(crate) fn render(&self, events: &[DocumentEvent]) -> Vec<u8> {
         self.runtime.block_on(async {
             let limits = RenderLimits {
                 output_bytes: Self::size(1 << 16),
@@ -164,29 +235,31 @@ impl Codec {
             for event in events {
                 writer.write_event(event).await.expect("corpus writes");
             }
-            writer.finish().expect("complete document").len()
+            writer.finish().expect("complete document")
         })
     }
 }
 
-struct Horned;
+pub(crate) struct Horned;
 
 impl Horned {
-    fn read(corpus: &Corpus) -> HornedOntology {
+    pub(crate) fn read(corpus: &Corpus) -> HornedOntology {
         omn::read(Cursor::new(corpus.text()), ParserConfiguration::default())
             .expect("horned-owl reads the corpus")
             .0
     }
 
-    fn read_pest(corpus: &Corpus) -> HornedOntology {
+    pub(crate) fn read_pest(corpus: &Corpus) -> HornedOntology {
         horned_pest::omn::read(Cursor::new(corpus.text()), ParserConfiguration::default())
             .expect("horned-pest reads the corpus")
             .0
     }
 
     fn write(ontology: &HornedOntology) -> usize {
-        omn::write(Vec::new(), ontology, None)
-            .expect("horned-owl writes the corpus")
-            .len()
+        Self::render(ontology).len()
+    }
+
+    pub(crate) fn render(ontology: &HornedOntology) -> Vec<u8> {
+        omn::write(Vec::new(), ontology, None).expect("horned-owl writes the corpus")
     }
 }
