@@ -1,6 +1,6 @@
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    BuiltInEntity, ClassExpression, DataRange, ObjectPropertyExpression, OperandList,
+    BuiltInEntity, ClassExpression, ObjectPropertyExpression, OperandList, UnaryDataRange,
 };
 
 use super::{Kind, Parser, PrimaryForm, Restriction, Token};
@@ -223,9 +223,10 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
             Restriction::Min | Restriction::Max | Restriction::Exactly => {
                 let cardinality = self.cardinality()?;
                 let range = if let Some(inner) = self.cardinality_filler_depth(depth)? {
-                    self.data_primary(inner)?
+                    UnaryDataRange::try_new(self.data_primary(inner)?)
+                        .map_err(ParseError::Structure)?
                 } else {
-                    DataRange::datatype(
+                    UnaryDataRange::datatype(
                         Iri::parse(BuiltInEntity::Literal.as_str())
                             .expect("built-in rdfs:Literal IRI is valid")
                             .into(),

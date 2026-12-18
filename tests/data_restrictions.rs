@@ -177,3 +177,37 @@ fn checks_data_filler_depth_and_refuses_multi_property_rendering() {
         Err(RenderError::Unsupported)
     );
 }
+
+#[test]
+fn refuses_to_render_an_nary_datatype_and_reads_cardinality_ranges_as_unary() {
+    let arity = owl_structural_model::DataArity::try_new(2).unwrap();
+    let pair = DataRange::nary_datatype(iri("urn:pair"), arity).unwrap();
+    let expression = ClassExpression::data_some_values_from(
+        vec![iri("urn:measure"), iri("urn:other")],
+        pair.clone(),
+    )
+    .unwrap();
+    assert_eq!(
+        render_class_expression(&expression, output_limits(32), None),
+        Err(RenderError::Unsupported)
+    );
+    let complement = ClassExpression::data_all_values_from(
+        vec![iri("urn:measure"), iri("urn:other")],
+        DataRange::data_complement_of(pair),
+    )
+    .unwrap();
+    assert_eq!(
+        render_class_expression(&complement, output_limits(32), None),
+        Err(RenderError::Unsupported)
+    );
+
+    let parsed = parse_class_expression("measure max 2 integer", limits(8), resolve);
+    let expected = ClassExpression::data_max_cardinality(
+        owl_structural_model::Cardinality::from(2),
+        iri("urn:measure"),
+        Some(owl_structural_model::UnaryDataRange::datatype(iri(
+            OwlDatatype::Integer.as_str(),
+        ))),
+    );
+    assert_eq!(parsed.unwrap(), expected);
+}
