@@ -7,7 +7,7 @@ use owl_manchester_codec::{
 use owl_structural_model::{
     Annotation, AnnotationValue, Axiom, AxiomAnnotations, AxiomKind, ClassExpression, DataRange,
     Individual, KeyProperties, ObjectPropertyChain, ObjectPropertyExpression, OwlLiteral,
-    SubObjectPropertyExpression,
+    SubObjectPropertyExpression, UnaryDataRange,
 };
 
 const LABEL: &str = "http://www.w3.org/2000/01/rdf-schema#label";
@@ -173,7 +173,7 @@ async fn property_clause_operands_carry_their_own_annotations() {
         Axiom::sub_object_property_of(SubObjectPropertyExpression::Chain(chain), p())
             .with_annotations(label("chain")),
         Axiom::data_property_domain(iri("urn:d"), class("urn:A")).with_annotations(label("ddom")),
-        Axiom::data_property_range(iri("urn:d"), DataRange::datatype(integer))
+        Axiom::data_property_range(iri("urn:d"), UnaryDataRange::datatype(integer))
             .with_annotations(label("drng")),
         Axiom::functional_data_property(iri("urn:d")).with_annotations(label("fn")),
         Axiom::sub_data_property_of(iri("urn:d"), iri("urn:e")).with_annotations(label("dsub")),

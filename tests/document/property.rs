@@ -8,7 +8,7 @@ use super::common::{class_limits, iri, limits, property_role};
 #[tokio::test]
 async fn streams_domains_and_ranges_for_both_property_frame_types() {
     use owl_structural_model::{
-        Axiom, ClassExpression, DataRange, Entity, ObjectPropertyExpression, OwlDatatype,
+        Axiom, ClassExpression, Entity, ObjectPropertyExpression, OwlDatatype, UnaryDataRange,
     };
 
     let input = b"Ontology: ObjectProperty: <urn:knows>
@@ -32,9 +32,9 @@ async fn streams_domains_and_ranges_for_both_property_frame_types() {
         Axiom::data_property_domain(age.clone(), named("urn:Person")),
         Axiom::data_property_range(
             age.clone(),
-            DataRange::datatype(iri(OwlDatatype::Integer.as_str())),
+            UnaryDataRange::datatype(iri(OwlDatatype::Integer.as_str())),
         ),
-        Axiom::data_property_range(age, DataRange::datatype(iri("urn:ageDatatype"))),
+        Axiom::data_property_range(age, UnaryDataRange::datatype(iri("urn:ageDatatype"))),
     ] {
         assert_eq!(
             reader.next_event().await.unwrap(),
@@ -120,7 +120,7 @@ async fn streams_complex_property_operands_without_waiting_for_later_operands() 
         reader.next_event().await.unwrap(),
         Some(DocumentEvent::Axiom(Box::new(Axiom::data_property_range(
             iri("urn:ex:age"),
-            expected
+            owl_structural_model::UnaryDataRange::try_new(expected).unwrap()
         ),)))
     );
     assert_eq!(reader.next_event().await.unwrap(), Some(DocumentEvent::End));

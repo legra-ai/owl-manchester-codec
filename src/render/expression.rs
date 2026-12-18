@@ -28,6 +28,9 @@ impl<'a> Renderer<'a> {
         }
         match range {
             Datatype(iri) => self.iri(iri),
+            // Manchester syntax has single-property data restrictions only,
+            // so it cannot place a datatype of arity two or more.
+            NaryDatatype { .. } => Err(RenderError::Unsupported),
             DataIntersectionOf(operands) => {
                 self.boolean(operands, " and ", Context::Primary, depth, Self::range)
             }

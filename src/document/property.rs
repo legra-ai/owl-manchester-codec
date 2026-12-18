@@ -1,7 +1,7 @@
 use iri_rfc3987::Iri;
 use owl_structural_model::{
     Axiom, AxiomAnnotations, DataRange, Entity, EntityKind, ObjectPropertyChain,
-    ObjectPropertyExpression, SubObjectPropertyExpression,
+    ObjectPropertyExpression, SubObjectPropertyExpression, UnaryDataRange,
 };
 use tokio::io::AsyncRead;
 
@@ -10,7 +10,7 @@ use super::{
     operand::{AnnotatedClass, CapturedOperand},
     resolve_document_name, unannotated_list_operand,
 };
-use crate::parse_data_range_tokens;
+use crate::{ParseError, parse_data_range_tokens};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum PropertyDescriptionClause {
@@ -40,9 +40,14 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             ObjectRange => ("Range:", EntityKind::ObjectProperty),
             DataDomain => ("Domain:", EntityKind::DataProperty),
             DataRange => {
-                let (annotations, range, boundary) = self
+                let (annotations, range, offset, boundary) = self
                     .data_range_operand("Range:", EntityKind::DataProperty)
                     .await?;
+                let range =
+                    UnaryDataRange::try_new(range).map_err(|error| ReadError::DataRange {
+                        offset,
+                        error: ParseError::Structure(error),
+                    })?;
                 let axiom = Axiom::data_property_range(subject, range);
                 return Ok((axiom.with_annotations(annotations), boundary));
             }
@@ -270,7 +275,8 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         datatype: Iri<String>,
     ) -> Result<DocumentEvent, ReadError> {
         let kind = EntityKind::Datatype;
-        let (annotations, range, boundary) = self.data_range_operand("EquivalentTo:", kind).await?;
+        let (annotations, range, _, boundary) =
+            self.data_range_operand("EquivalentTo:", kind).await?;
         let boundary_offset = boundary.as_ref().map(|token| token.offset);
         if self.list_continues(boundary, Some(kind))? {
             return Err(ReadError::Syntax {
@@ -294,7 +300,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         &mut self,
         keyword: &'static str,
         frame: EntityKind,
-    ) -> Result<(AxiomAnnotations, DataRange, Option<Token>), ReadError> {
+    ) -> Result<(AxiomAnnotations, DataRange, usize, Option<Token>), ReadError> {
         if self.class_expressions.is_some() {
             let CapturedOperand {
                 annotations,
@@ -309,7 +315,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                     offset: operand.offset,
                     error,
                 })?;
-            return Ok((annotations, range, operand.boundary));
+            return Ok((annotations, range, operand.offset, operand.boundary));
         }
 
         let (annotations, token) = self.annotated_token("named datatype").await?;
@@ -321,6 +327,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 offset: token.offset,
             });
         }
+        let offset = token.offset;
         let range = DataRange::datatype(self.resolve_datatype(token)?);
         let boundary = self.lexer.next().await?;
         if let Some(token) = &boundary
@@ -332,6 +339,6 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 offset: token.offset,
             });
         }
-        Ok((annotations, range, boundary))
+        Ok((annotations, range, offset, boundary))
     }
 }
