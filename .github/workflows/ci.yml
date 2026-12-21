@@ -140,7 +140,7 @@ jobs:
         with:
           version: ${{ needs.prepare.outputs.version }}
           revision: ${{ needs.prepare.outputs.revision }}
-      - uses: legra-ai/github-actions/.github/actions/generate-changelog@770cf0e50d38c993cf825318271b73f1c2aed890
+      - uses: legra-ai/github-actions/.github/actions/generate-changelog@145438d59f4c9236c6887d5c78567a19852c32a9
         with:
           revision: ${{ needs.prepare.outputs.revision }}
           output-file: ${{ runner.temp }}/CHANGELOG_RELEASE.md
