@@ -136,7 +136,7 @@ jobs:
         with:
           toolchain: 1.99.1
           rustflags: -D warnings
-      - uses: legra-ai/github-actions/.github/actions/tag-tested-release@145438d59f4c9236c6887d5c78567a19852c32a9
+      - uses: legra-ai/github-actions/.github/actions/tag-tested-release@385703daa9284417c34d977e557b011ff7df15ed
         with:
           version: ${{ needs.prepare.outputs.version }}
           revision: ${{ needs.prepare.outputs.revision }}
