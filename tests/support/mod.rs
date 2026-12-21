@@ -12,7 +12,7 @@ use std::{
 use iri_rfc3987::Iri;
 use owl_manchester_codec::{
     DocumentEvent, DocumentLimits, Limits, ManchesterReader, ManchesterWriter, NameRole,
-    RenderLimits,
+    ReaderBuffers, RenderLimits,
 };
 use owl_structural_model::Axiom;
 use tokio::io::{AsyncRead, ReadBuf};
@@ -32,6 +32,26 @@ pub fn render_limits() -> RenderLimits {
         output_bytes: size(1 << 16),
         iri_bytes: size(4096),
         depth: 32,
+    }
+}
+
+pub fn document_limits() -> DocumentLimits {
+    DocumentLimits {
+        token_bytes: size(4096),
+        prefixes: 8,
+    }
+}
+
+/// Every event of `reader`, how reading ended, and the reader's buffers.
+pub async fn drain<R: AsyncRead + Unpin>(
+    mut reader: ManchesterReader<R>,
+) -> (Vec<DocumentEvent>, String, ReaderBuffers) {
+    let mut events = Vec::new();
+    loop {
+        match reader.next_event().await {
+            Ok(Some(event)) => events.push(event),
+            end => return (events, format!("{end:?}"), reader.into_buffers()),
+        }
     }
 }
 
@@ -55,20 +75,12 @@ impl DataProperties {
         }
     }
 
-    pub async fn read(self, text: &str) -> Vec<DocumentEvent> {
-        self.read_from(text.as_bytes()).await
-    }
-
-    /// Read every event from `source`.
-    pub async fn read_from(self, source: impl AsyncRead + Unpin) -> Vec<DocumentEvent> {
-        let mut reader = ManchesterReader::new(
-            source,
-            DocumentLimits {
-                token_bytes: size(4096),
-                prefixes: 8,
-            },
-        )
-        .with_class_expressions(
+    /// `reader` with class expressions, these properties and [`SCOPE`].
+    pub fn configure<R: AsyncRead + Unpin>(
+        self,
+        reader: ManchesterReader<R>,
+    ) -> ManchesterReader<R> {
+        reader.with_class_expressions(
             Limits {
                 input_bytes: size(4096),
                 iri_bytes: size(4096),
@@ -76,7 +88,16 @@ impl DataProperties {
             },
             Some(iri(SCOPE)),
             move |iri, role| self.confirms(iri, role),
-        );
+        )
+    }
+
+    pub async fn read(self, text: &str) -> Vec<DocumentEvent> {
+        self.read_from(text.as_bytes()).await
+    }
+
+    /// Read every event from `source`.
+    pub async fn read_from(self, source: impl AsyncRead + Unpin) -> Vec<DocumentEvent> {
+        let mut reader = self.configure(ManchesterReader::new(source, document_limits()));
         let mut events = Vec::new();
         while let Some(event) = reader.next_event().await.unwrap() {
             events.push(event);

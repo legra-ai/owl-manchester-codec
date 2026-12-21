@@ -8,10 +8,12 @@ use tokio::io::AsyncRead;
 use super::ReadError;
 use crate::tokens::{LexFailure, Lexeme, TokenBuffer};
 
+mod buffers;
 mod operand;
 mod source;
 mod word;
 
+pub(super) use buffers::LexerBuffers;
 pub(super) use operand::Operand;
 use source::Source;
 pub(super) use word::{Word, WordForm};
@@ -64,13 +66,6 @@ impl Kind {
 }
 
 impl<R: AsyncRead + Unpin> Lexer<R> {
-    pub fn new(source: R, capacity: usize, limit: usize) -> Self {
-        Self {
-            source: Source::new(source, capacity, limit),
-            operand: TokenBuffer::default(),
-        }
-    }
-
     pub fn offset(&self) -> usize {
         self.source.offset()
     }

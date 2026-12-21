@@ -55,6 +55,13 @@ impl StandardPrefix {
         Self::of(label).is_none_or(|fixed| fixed.namespace() == namespace.as_str())
     }
 
+    /// The label with its parsed namespace.
+    fn binding(self) -> (String, Iri<String>) {
+        let namespace = Iri::parse_owned(self.namespace().to_owned())
+            .expect("standard namespaces are absolute IRIs");
+        (self.label().to_owned(), namespace)
+    }
+
     /// The IRI of `prefix:local` for a local name the lexer validated.
     pub(crate) fn iri(self, local: &str) -> Iri<String> {
         Iri::parse(self.namespace())
@@ -126,17 +133,47 @@ pub(crate) enum PrefixRejection {
 #[derive(Debug)]
 pub(crate) struct DocumentPrefixes {
     map: PrefixMap,
-    /// The same bindings as `map`, with parsed namespaces that expansion
-    /// extends without parsing them again. Bounded by the prefix limit plus
-    /// the standard prefixes.
+    /// The bindings of `map`, then the standard ones, with parsed
+    /// namespaces that expansion extends without parsing them again. Bounded
+    /// by the prefix limit plus the standard prefixes.
     namespaces: Vec<(String, Iri<String>)>,
+    /// Standard bindings of an earlier document, not in use yet. At most
+    /// four.
+    standard: Vec<(String, Iri<String>)>,
 }
 
 impl DocumentPrefixes {
+    /// The most bindings that room is kept for between documents.
+    const MAX_KEPT: usize = 16;
+
     pub(crate) fn new() -> Self {
         Self {
             map: PrefixMap::new(RedeclarationPolicy::Reject),
             namespaces: Vec::new(),
+            standard: Vec::new(),
+        }
+    }
+
+    /// An empty table that keeps the allocations of this one's standard
+    /// bindings, whose namespaces are the same in every document.
+    pub(crate) fn into_empty(self) -> Self {
+        let Self {
+            mut namespaces,
+            mut standard,
+            ..
+        } = self;
+        for binding in namespaces.drain(..) {
+            let label = binding.0.as_str();
+            // One declared by the document is there twice.
+            if StandardPrefix::of(label).is_some() && standard.iter().all(|kept| kept.0 != label) {
+                standard.push(binding);
+            }
+        }
+        namespaces.shrink_to(Self::MAX_KEPT);
+        Self {
+            map: PrefixMap::new(RedeclarationPolicy::Reject),
+            namespaces,
+            standard,
         }
     }
 
@@ -173,19 +210,17 @@ impl DocumentPrefixes {
     }
 
     /// Bind every standard prefix the document did not declare. Called once
-    /// the prefix section has ended, so later lookups need only this map.
+    /// the prefix section has ended, for [`Self::expand`] only.
     pub(crate) fn bind_standard(&mut self) {
         for prefix in StandardPrefix::ALL {
-            if self.map.get(prefix.label()).is_none() {
-                let label = PrefixLabel::try_new(prefix.label().to_owned())
-                    .expect("standard prefix labels are PN_PREFIX");
-                let namespace = Iri::parse_owned(prefix.namespace().to_owned())
-                    .expect("standard namespaces are absolute IRIs");
-                self.namespaces
-                    .push((prefix.label().to_owned(), namespace.clone()));
-                self.map
-                    .declare(label, namespace)
-                    .expect("an undeclared label binds");
+            let label = prefix.label();
+            if self.map.get(label).is_none() {
+                let kept = self.standard.iter().position(|(kept, _)| kept == label);
+                let binding = match kept {
+                    Some(index) => self.standard.swap_remove(index),
+                    None => prefix.binding(),
+                };
+                self.namespaces.push(binding);
             }
         }
     }

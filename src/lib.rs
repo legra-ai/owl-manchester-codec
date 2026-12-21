@@ -1,5 +1,6 @@
 //! Bounded OWL 2 Manchester editor codecs and an async document reader.
 
+mod budget;
 mod class_expression;
 mod data_range;
 mod document;
@@ -9,6 +10,7 @@ mod name;
 mod parse_error;
 mod parser;
 mod prefixes;
+mod read_ahead;
 mod render;
 mod tokens;
 mod writer;
@@ -17,9 +19,10 @@ pub(crate) use class_expression::parse_class_tokens;
 pub use class_expression::{parse_class_expression, parse_class_expression_with_scope};
 pub use data_range::parse_data_range;
 pub(crate) use data_range::parse_data_range_tokens;
-pub use document::{DocumentEvent, DocumentLimits, ManchesterReader, ReadError};
+pub use document::{DocumentEvent, DocumentLimits, ManchesterReader, ReadError, ReaderBuffers};
 pub use limits::Limits;
 pub(crate) use limits::MAX_DEPTH;
+pub use memory_budget::reader::{MemoryBudget, MemoryBudgetError};
 pub use name::{Name, NameRole};
 pub use parse_error::ParseError;
 pub(crate) use parser::{Kind, Parser, Token, frame_keyword, reserved};
