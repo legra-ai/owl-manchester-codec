@@ -45,6 +45,14 @@ impl TokenBuffer {
         self.records.clear();
     }
 
+    /// Empty the buffer and keep room for an ordinary operand only.
+    pub(crate) fn release(&mut self) {
+        self.clear();
+        self.text.shrink_to(1024);
+        self.iris.shrink_to(8);
+        self.records.shrink_to(32);
+    }
+
     /// Append `lexeme`, which starts at source `offset`.
     pub(crate) fn push(&mut self, lexeme: Lexeme<'_>, offset: usize) {
         let start = self.text.len();

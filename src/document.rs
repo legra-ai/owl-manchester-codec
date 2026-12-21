@@ -4,9 +4,11 @@ use iri_rfc3987::Iri;
 use owl_structural_model::{Annotation, Axiom, OntologyId};
 use tokio::io::AsyncRead;
 
-use crate::{Limits, NameRole, prefixes::DocumentPrefixes};
+use crate::{Limits, NameRole, budget::MemoryPlan, prefixes::DocumentPrefixes};
 
 mod annotation;
+mod buffers;
+pub use buffers::ReaderBuffers;
 mod clause;
 use clause::unannotated_list_operand;
 mod error;
@@ -66,7 +68,7 @@ struct ClassExpressions {
 
 /// Tokio pull reader for Manchester headers, annotations and supported frame clauses.
 ///
-/// The reader uses fixed read-ahead and bounded token and prefix storage. It
+/// The reader uses bounded read-ahead, token and prefix storage. It
 /// leaves import resolution to the caller. Annotation depth and operand counts
 /// are bounded. Unsupported frame clauses produce typed errors. Dropping
 /// an in-flight call can consume input, so later calls refuse to resume.
@@ -83,21 +85,12 @@ pub struct ManchesterReader<R> {
 }
 
 impl<R: AsyncRead + Unpin> ManchesterReader<R> {
-    pub const READ_AHEAD_BYTES: usize = 8192;
+    /// The default input buffer, see [`Self::with_memory_budget`].
+    pub const READ_AHEAD_BYTES: usize = MemoryPlan::FIRST_INPUT;
     pub const DEFAULT_AXIOM_OPERAND_LIMIT: usize = 256;
 
     pub fn new(source: R, limits: DocumentLimits) -> Self {
-        Self {
-            lexer: Lexer::new(source, Self::READ_AHEAD_BYTES, limits.token_bytes.get()),
-            limits,
-            prefixes: DocumentPrefixes::new(),
-            lookahead: None,
-            stage: Stage::Prefixes,
-            stopped: false,
-            class_expressions: None,
-            blank_scope: None,
-            axiom_operand_limit: NonZeroUsize::new(Self::DEFAULT_AXIOM_OPERAND_LIMIT).unwrap(),
-        }
+        Self::with_buffers(source, limits, ReaderBuffers::new())
     }
 
     /// Enable complex class descriptions and data ranges in frame clauses

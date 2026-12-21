@@ -129,6 +129,79 @@ before their first operand and apply them to the axiom. Nested annotations
 and anonymous individual values follow the ontology annotation rules. Require the final `End` event before accepting a complete
 document.
 
+### Memory
+
+`ManchesterReader::with_memory_budget` sets how many bytes the reader's input
+buffer may take. The budget changes speed and memory, never which events are
+read or when one is returned: an event is returned as soon as its bytes have
+arrived, whatever the size of the buffer.
+
+`MemoryBudget` and `MemoryBudgetError` come from
+[`memory-budget`](https://docs.rs/memory-budget/latest/memory_budget/reader/),
+which the other codecs share. The default is 8 KiB. The smallest budget is
+512 bytes, and less is refused with `MemoryBudgetError`. A larger budget
+starts at 8 KiB and doubles only while reads fill the buffer, so a slow
+source never pays for it.
+
+Time relative to the default, and peak heap, for a generated document of
+5.7 MB (median of six hosted runners: Intel Xeon 8573C and 6975P-C, AMD EPYC
+9V74 and 9V45, Neoverse-N2):
+
+| Budget | Time, in memory | Time, `tokio::fs` | Peak heap, in memory | Peak heap, `tokio::fs` |
+| ---: | ---: | ---: | ---: | ---: |
+| 512 B | 1.01 | 2.1 | 5.2 KB | 6.0 KB |
+| 1 KiB | 1.01 | 1.50 | 6.8 KB | 8.1 KB |
+| 4 KiB | 1.00 | 1.08 | 11.9 KB | 16.0 KB |
+| 8 KiB (default) | 1.00 | 1.00 | 16.0 KB | 24.2 KB |
+| 16 KiB | 1.00 | 0.96 | 24.2 KB | 40.6 KB |
+| 32 KiB | 0.99 | 0.94 | 40.6 KB | 73.4 KB |
+| 64 KiB | 0.99 | 0.93 | 73.3 KB | 139 KB |
+| 128 KiB | 1.00 | 0.92 | 139 KB | 270 KB |
+
+In memory a larger buffer gains nothing. Every read of a `tokio::fs::File` is
+a round trip to another thread, so there it pays, and the file holds a buffer
+of the same size.
+
+The budget is not a cap on the reader's heap. These parts depend on the
+document and come on top of it:
+
+| Memory | Limit |
+| --- | --- |
+| A token that crosses the end of the input buffer | `DocumentLimits::token_bytes` |
+| The tokens of one class or data range operand | `Limits::input_bytes` |
+| The prefix table, with the four standard prefixes | `DocumentLimits::prefixes` |
+| The event being read | `with_axiom_operand_limit` and the depth limits |
+
+`ManchesterReader::into_buffers` drops the source and all state of its
+document and returns its `ReaderBuffers`; `ManchesterReader::with_buffers`
+reads another document in them. Nothing of the earlier document carries over,
+also when it failed or was abandoned; settings start at their defaults.
+
+```rust
+use owl_manchester_codec::{
+    DocumentEvent, DocumentLimits, ManchesterReader, ReadError, ReaderBuffers,
+};
+use tokio::fs::File;
+
+async fn count_axioms(files: Vec<File>, limits: DocumentLimits) -> Result<usize, ReadError> {
+    let mut buffers = ReaderBuffers::new();
+    let mut axioms = 0;
+    for file in files {
+        let mut reader = ManchesterReader::with_buffers(file, limits, buffers);
+        while let Some(event) = reader.next_event().await? {
+            axioms += usize::from(matches!(event, DocumentEvent::Axiom(_)));
+        }
+        buffers = reader.into_buffers();
+    }
+    Ok(axioms)
+}
+```
+
+In memory, reuse saves about 3 % of the time for a document of 0.5 KB and
+1 % at 0.5 to 3 KB. Through `tokio::fs`, opening and reading the file hides
+it. There, reading a file known to be small with one `tokio::fs::read` and
+parsing it from memory takes over a third less time.
+
 ## Writing ontology documents
 
 `ManchesterWriter` writes `DocumentEvent`s to a Tokio async sink. It consumes

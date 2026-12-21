@@ -2,45 +2,60 @@
 //! bounded spill buffer for a token that crosses a read boundary.
 
 use rdf_winnow::Input;
-use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
+use tokio::io::AsyncRead;
 use winnow::Partial;
 use winnow::stream::{Stream, StreamIsPartial};
 
+use super::buffers::LexerBuffers;
 use crate::ReadError;
+use crate::read_ahead::ReadAhead;
 use crate::tokens::LexFailure;
 
 /// The document input. Reads are back-pressured by the caller: bytes are
 /// pulled only when a token needs them.
 pub(super) struct Source<R> {
-    reader: BufReader<R>,
-    /// Bytes of one token that did not fit the reader's buffer. Bounded by
+    pub(super) input: ReadAhead<R>,
+    /// Bytes of one token that did not fit the input buffer. Bounded by
     /// `limit`.
     spill: Vec<u8>,
     limit: usize,
     offset: usize,
 }
 
-impl<R: AsyncRead + Unpin> Source<R> {
-    pub(super) fn new(source: R, capacity: usize, limit: usize) -> Self {
+impl<R> Source<R> {
+    /// Reads `source` in the allocations of `buffer` and `spill`.
+    pub(super) fn new(source: R, buffer: Vec<u8>, spill: Vec<u8>, limit: usize) -> Self {
         Self {
-            reader: BufReader::with_capacity(capacity, source),
-            spill: Vec::new(),
+            input: ReadAhead::new(source, buffer),
+            spill,
             limit,
             offset: 0,
         }
     }
 
+    /// The emptied input and spill buffers.
+    pub(super) fn into_buffers(mut self) -> (Vec<u8>, Vec<u8>) {
+        self.spill.clear();
+        self.spill.shrink_to(LexerBuffers::MAX_SPILL);
+        (self.input.into_buffer(), self.spill)
+    }
+}
+
+impl<R: AsyncRead + Unpin> Source<R> {
     pub(super) fn offset(&self) -> usize {
         self.offset
     }
 
     /// The buffered bytes, reading more when none are buffered; empty at EOF.
     pub(super) async fn window(&mut self) -> Result<&[u8], ReadError> {
-        self.reader.fill_buf().await.map_err(ReadError::Io)
+        if self.input.buffer().is_empty() {
+            self.input.fill().await.map_err(ReadError::Io)?;
+        }
+        Ok(self.input.buffer())
     }
 
     pub(super) fn consume(&mut self, length: usize) {
-        self.reader.consume(length);
+        self.input.consume(length);
         self.offset += length;
     }
 
@@ -71,7 +86,10 @@ impl<R: AsyncRead + Unpin> Source<R> {
         mut read: impl FnMut(&mut Input<'_>) -> Result<T, LexFailure>,
     ) -> Result<Result<T, LexFailure>, ReadError> {
         let start = self.offset;
-        let window = self.reader.fill_buf().await.map_err(ReadError::Io)?;
+        if self.input.buffer().is_empty() {
+            self.input.fill().await.map_err(ReadError::Io)?;
+        }
+        let window = self.input.buffer();
         let mut input: Input<'_> = Partial::new(window);
         if window.is_empty() {
             let _ = input.complete();
@@ -94,7 +112,8 @@ impl<R: AsyncRead + Unpin> Source<R> {
         }
         self.spill.clear();
         loop {
-            let window = self.reader.fill_buf().await.map_err(ReadError::Io)?;
+            self.input.fill().await.map_err(ReadError::Io)?;
+            let window = self.input.buffer();
             let eof = window.is_empty();
             let held = self.spill.len();
             if window.len() > self.limit.saturating_sub(held) + 1 {
@@ -117,7 +136,7 @@ impl<R: AsyncRead + Unpin> Source<R> {
                         });
                     }
                     let length = self.spill.len() - held;
-                    self.reader.consume(length);
+                    self.input.consume(length);
                     self.offset += length;
                 }
                 Ok(token) => {
@@ -127,7 +146,7 @@ impl<R: AsyncRead + Unpin> Source<R> {
                             offset: start,
                         });
                     }
-                    self.reader.consume(used - held);
+                    self.input.consume(used - held);
                     self.offset += used - held;
                     return Ok(Ok(token));
                 }
