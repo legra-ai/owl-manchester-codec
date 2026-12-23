@@ -24,6 +24,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 Some(token) => Some(token),
                 None => self.lexer.next().await?,
             };
+            self.lexer.start_clause();
             let Some(Token {
                 kind: Kind::Word(keyword),
                 offset,

@@ -96,11 +96,9 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             limits,
             self.blank_scope.as_ref(),
             &mut resolve,
+            &mut self.event_budget,
         )
-        .map_err(|error| ReadError::ClassExpression {
-            offset: operand.offset,
-            error,
-        })?;
+        .map_err(|error| ReadError::class_operand(operand.offset, error))?;
         Ok(AnnotatedClass {
             annotations,
             class,

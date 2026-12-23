@@ -1,6 +1,8 @@
 //! Manchester prefix declarations and abbreviated IRIs, built on
 //! [`iri_namespace`].
 
+use std::collections::HashMap;
+
 use iri_namespace::{
     ExpansionError, LocalGrammar, NameSyntax, PrefixLabel, PrefixMap, RedeclarationPolicy,
 };
@@ -137,6 +139,9 @@ pub(crate) struct DocumentPrefixes {
     /// namespaces that expansion extends without parsing them again. Bounded
     /// by the prefix limit plus the standard prefixes.
     namespaces: Vec<(String, Iri<String>)>,
+    /// Indices into `namespaces` by label, when there are more than
+    /// [`Self::MAX_SCANNED`]. Bounded as `namespaces` is.
+    by_label: HashMap<String, usize>,
     /// Standard bindings of an earlier document, not in use yet. At most
     /// four.
     standard: Vec<(String, Iri<String>)>,
@@ -146,10 +151,14 @@ impl DocumentPrefixes {
     /// The most bindings that room is kept for between documents.
     const MAX_KEPT: usize = 16;
 
+    /// The most bindings searched one after another for a label.
+    const MAX_SCANNED: usize = 32;
+
     pub(crate) fn new() -> Self {
         Self {
             map: PrefixMap::new(RedeclarationPolicy::Reject),
             namespaces: Vec::new(),
+            by_label: HashMap::new(),
             standard: Vec::new(),
         }
     }
@@ -173,6 +182,7 @@ impl DocumentPrefixes {
         Self {
             map: PrefixMap::new(RedeclarationPolicy::Reject),
             namespaces,
+            by_label: HashMap::new(),
             standard,
         }
     }
@@ -223,18 +233,33 @@ impl DocumentPrefixes {
                 self.namespaces.push(binding);
             }
         }
+        if self.namespaces.len() > Self::MAX_SCANNED {
+            let labels = self.namespaces.iter().enumerate();
+            self.by_label = labels
+                .map(|(index, (label, _))| (label.clone(), index))
+                .collect();
+        }
+    }
+
+    /// The namespace of `label`. Many bindings are hashed, so that a name
+    /// costs no more in a document that declares thousands of prefixes.
+    fn namespace(&self, label: &str) -> Option<&Iri<String>> {
+        let binding = if self.by_label.is_empty() {
+            self.namespaces.iter().find(|(known, _)| known == label)
+        } else {
+            self.namespaces.get(*self.by_label.get(label)?)
+        };
+        binding.map(|(_, namespace)| namespace)
     }
 
     /// Expand a name whose parts the lexer validated: the namespace's last
     /// component is read again with the local name, nothing else.
     pub(crate) fn expand(&self, name: AbbreviatedIri<'_>) -> Result<Iri<String>, ExpansionError> {
-        let (_, namespace) = self
-            .namespaces
-            .iter()
-            .find(|(label, _)| label == name.prefix)
-            .ok_or_else(|| ExpansionError::UnknownPrefix {
-                prefix: name.prefix.to_owned(),
-            })?;
+        let namespace =
+            self.namespace(name.prefix)
+                .ok_or_else(|| ExpansionError::UnknownPrefix {
+                    prefix: name.prefix.to_owned(),
+                })?;
         namespace
             .with_suffix(name.local)
             .map_err(|_| ExpansionError::InvalidIri {

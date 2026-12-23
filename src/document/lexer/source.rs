@@ -1,15 +1,27 @@
 //! [`Source`]: buffered document bytes that lexemes are read from, with a
 //! bounded spill buffer for a token that crosses a read boundary.
 
+use rdf_structural_model::DocumentPosition;
 use rdf_winnow::Input;
 use tokio::io::AsyncRead;
 use winnow::Partial;
 use winnow::stream::{Stream, StreamIsPartial};
 
 use super::buffers::LexerBuffers;
+use super::end_scan::EndScan;
+use super::places::Places;
 use crate::ReadError;
 use crate::read_ahead::ReadAhead;
 use crate::tokens::LexFailure;
+
+/// The allocations of a [`Source`].
+#[derive(Default)]
+pub(super) struct SourceBuffers {
+    input: Vec<u8>,
+    /// Scratch space for a token that crosses the end of the input buffer.
+    spill: Vec<u8>,
+    line_feeds: Vec<usize>,
+}
 
 /// The document input. Reads are back-pressured by the caller: bytes are
 /// pulled only when a token needs them.
@@ -20,24 +32,35 @@ pub(super) struct Source<R> {
     spill: Vec<u8>,
     limit: usize,
     offset: usize,
+    pub(super) places: Places,
 }
 
 impl<R> Source<R> {
-    /// Reads `source` in the allocations of `buffer` and `spill`.
-    pub(super) fn new(source: R, buffer: Vec<u8>, spill: Vec<u8>, limit: usize) -> Self {
+    /// Reads `source` in the allocations of `buffers`.
+    pub(super) fn new(source: R, buffers: SourceBuffers, limit: usize) -> Self {
         Self {
-            input: ReadAhead::new(source, buffer),
-            spill,
+            input: ReadAhead::new(source, buffers.input),
+            spill: buffers.spill,
             limit,
             offset: 0,
+            places: Places::new(buffers.line_feeds),
         }
     }
 
-    /// The emptied input and spill buffers.
-    pub(super) fn into_buffers(mut self) -> (Vec<u8>, Vec<u8>) {
+    /// The emptied buffers.
+    pub(super) fn into_buffers(mut self) -> SourceBuffers {
         self.spill.clear();
         self.spill.shrink_to(LexerBuffers::MAX_SPILL);
-        (self.input.into_buffer(), self.spill)
+        SourceBuffers {
+            input: self.input.into_buffer(),
+            spill: self.spill,
+            line_feeds: self.places.into_buffer(),
+        }
+    }
+
+    /// The position of `offset`, which was read before.
+    pub(super) fn position(&self, offset: usize) -> DocumentPosition {
+        self.places.position(offset, self.input.whole())
     }
 }
 
@@ -46,10 +69,17 @@ impl<R: AsyncRead + Unpin> Source<R> {
         self.offset
     }
 
+    /// Read once; no byte is left. Callers check that first, because a
+    /// future for every token costs more than the check.
+    async fn refill(&mut self) -> Result<(), ReadError> {
+        self.places.pass(self.input.whole());
+        self.input.fill().await.map_err(ReadError::Io)
+    }
+
     /// The buffered bytes, reading more when none are buffered; empty at EOF.
     pub(super) async fn window(&mut self) -> Result<&[u8], ReadError> {
         if self.input.buffer().is_empty() {
-            self.input.fill().await.map_err(ReadError::Io)?;
+            self.refill().await?;
         }
         Ok(self.input.buffer())
     }
@@ -86,15 +116,25 @@ impl<R: AsyncRead + Unpin> Source<R> {
         mut read: impl FnMut(&mut Input<'_>) -> Result<T, LexFailure>,
     ) -> Result<Result<T, LexFailure>, ReadError> {
         let start = self.offset;
+        // One byte more than a token may have shows that it has ended. Never
+        // looking further makes the outcome independent of what is buffered.
+        let most = self.limit.saturating_add(1);
         if self.input.buffer().is_empty() {
-            self.input.fill().await.map_err(ReadError::Io)?;
+            self.refill().await?;
         }
         let window = self.input.buffer();
+        let window = &window[..window.len().min(most)];
         let mut input: Input<'_> = Partial::new(window);
         if window.is_empty() {
             let _ = input.complete();
         }
         match read(&mut input) {
+            Err(LexFailure::Incomplete) if window.len() > self.limit => {
+                return Err(ReadError::TokenLimit {
+                    limit: self.limit,
+                    offset: start,
+                });
+            }
             Err(LexFailure::Incomplete) if !window.is_empty() => {}
             result => {
                 let used = window.len() - input.eof_offset();
@@ -111,15 +151,20 @@ impl<R: AsyncRead + Unpin> Source<R> {
             }
         }
         self.spill.clear();
+        let mut end = EndScan::new();
         loop {
-            self.input.fill().await.map_err(ReadError::Io)?;
+            if self.input.buffer().is_empty() {
+                self.refill().await?;
+            }
             let window = self.input.buffer();
             let eof = window.is_empty();
             let held = self.spill.len();
-            if window.len() > self.limit.saturating_sub(held) + 1 {
-                self.spill.extend_from_slice(&window[..=self.limit - held]);
-            } else {
-                self.spill.extend_from_slice(window);
+            let taken = window.len().min(most.saturating_sub(held));
+            self.spill.extend_from_slice(&window[..taken]);
+            let due = end.is_due(&self.spill) || eof || self.spill.len() > self.limit;
+            if !due {
+                self.consume(taken);
+                continue;
             }
             let mut input: Input<'_> = Partial::new(&self.spill);
             if eof {
@@ -135,9 +180,7 @@ impl<R: AsyncRead + Unpin> Source<R> {
                             offset: start,
                         });
                     }
-                    let length = self.spill.len() - held;
-                    self.input.consume(length);
-                    self.offset += length;
+                    self.consume(taken);
                 }
                 Ok(token) => {
                     if used > self.limit {
@@ -146,8 +189,7 @@ impl<R: AsyncRead + Unpin> Source<R> {
                             offset: start,
                         });
                     }
-                    self.input.consume(used - held);
-                    self.offset += used - held;
+                    self.consume(used - held);
                     return Ok(Ok(token));
                 }
                 failure => return Ok(failure),

@@ -201,7 +201,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             if members.len() == limit {
                 return Err(ReadError::AxiomOperandLimit { limit, offset });
             }
-            let start = self.lexer.offset();
+            let start = self.lexer.start_item();
             let (annotations, token) = self.annotated_token("chain property").await?;
             if members.is_empty() {
                 // Chain annotations precede the first member.
@@ -307,14 +307,14 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 operand,
                 limits,
             } = self.capture_expression_operand(Some(frame)).await?;
-            let range =
-                parse_data_range_tokens(&self.lexer.operand, operand.span, limits, |name, _| {
-                    resolve_document_name(&self.prefixes, name)
-                })
-                .map_err(|error| ReadError::DataRange {
-                    offset: operand.offset,
-                    error,
-                })?;
+            let range = parse_data_range_tokens(
+                &self.lexer.operand,
+                operand.span,
+                limits,
+                |name, _| resolve_document_name(&self.prefixes, name),
+                &mut self.event_budget,
+            )
+            .map_err(|error| ReadError::data_range(operand.offset, error))?;
             return Ok((annotations, range, operand.offset, operand.boundary));
         }
 

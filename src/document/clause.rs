@@ -82,7 +82,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             if operands.len() == limit {
                 return Err(ReadError::AxiomOperandLimit { limit, offset });
             }
-            let start = self.lexer.offset();
+            let start = self.lexer.start_item();
             let AnnotatedClass {
                 annotations,
                 class,

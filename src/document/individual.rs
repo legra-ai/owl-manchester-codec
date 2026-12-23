@@ -120,7 +120,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             if operands.len() == limit {
                 return Err(ReadError::AxiomOperandLimit { limit, offset });
             }
-            let start = self.lexer.offset();
+            let start = self.lexer.start_item();
             let (annotations, operand) = self.individual_operand().await?;
             if operands.is_empty() {
                 axiom_annotations = annotations;
@@ -152,7 +152,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     }
 
     pub(super) fn resolve_individual(
-        &self,
+        &mut self,
         token: Token,
         anonymous_keyword: &'static str,
     ) -> Result<Individual, ReadError> {
@@ -168,13 +168,14 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             };
             let scope = self
                 .blank_scope
-                .as_ref()
+                .clone()
                 .ok_or_else(|| ReadError::Unsupported {
                     keyword: anonymous_keyword.to_owned(),
                     offset,
                 })?;
             self.check_iri_limit(scope.as_str().len(), offset)?;
-            return BlankNodeId::try_new(scope.clone(), label.to_owned())
+            self.charge(scope.as_str().len().saturating_add(label.len()), offset)?;
+            return BlankNodeId::try_new(scope, label.to_owned())
                 .map(Individual::anonymous)
                 .map_err(|_| invalid_label());
         }

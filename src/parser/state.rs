@@ -1,5 +1,6 @@
 use iri_rfc3987::Iri;
 
+use crate::event_budget::{EventBudget, Exceeded};
 use crate::tokens::Kind;
 use crate::tokens::TokenBuffer;
 use crate::{Limits, Name, NameRole, ParseError};
@@ -13,6 +14,8 @@ pub(crate) struct Parser<'a, F> {
     pub(crate) limits: Limits,
     pub(crate) blank_scope: Option<&'a Iri<String>>,
     pub(crate) resolve: F,
+    /// What the expression may still hold.
+    pub(crate) budget: &'a mut EventBudget,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -41,6 +44,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
         limits: Limits,
         blank_scope: Option<&'a Iri<String>>,
         resolve: F,
+        budget: &'a mut EventBudget,
     ) -> Self {
         Self {
             tokens,
@@ -49,7 +53,16 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
             limits,
             blank_scope,
             resolve,
+            budget,
         }
+    }
+
+    /// Count a part of the expression at `offset` with `text` bytes of its
+    /// own.
+    pub(crate) fn charge(&mut self, text: usize, offset: usize) -> Result<(), ParseError> {
+        self.budget
+            .charge(text)
+            .map_err(|Exceeded { limit }| ParseError::ExpandedLimit { limit, offset })
     }
 
     pub(crate) fn require_end(&self, expected: &'static str) -> Result<(), ParseError> {

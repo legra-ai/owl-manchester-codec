@@ -170,7 +170,10 @@ document and come on top of it:
 | A token that crosses the end of the input buffer | `DocumentLimits::token_bytes` |
 | The tokens of one class or data range operand | `Limits::input_bytes` |
 | The prefix table, with the four standard prefixes | `DocumentLimits::prefixes` |
-| The event being read | `with_axiom_operand_limit` and the depth limits |
+| The event being read | `with_event_bytes_limit`, `with_axiom_operand_limit` and the depth limits |
+
+The tokens of an operand take about 64 bytes each on top of its text. A `Vec`
+that grows may take twice what it holds, and more for the moment it moves.
 
 `ManchesterReader::into_buffers` drops the source and all state of its
 document and returns its `ReaderBuffers`; `ManchesterReader::with_buffers`
@@ -201,6 +204,70 @@ In memory, reuse saves about 3 % of the time for a document of 0.5 KB and
 1 % at 0.5 to 3 KB. Through `tokio::fs`, opening and reading the file hides
 it. There, reading a file known to be small with one `tokio::fs::read` and
 parsing it from memory takes over a third less time.
+
+## Untrusted input
+
+The reader can be handed a document from an unknown sender, and the parse
+functions a field from one. All input ends in a result or a typed error,
+within these limits:
+
+| Limit | Default | Set with |
+| --- | --- | --- |
+| Bytes of a token, a comment or an expanded IRI in a document | none, always given | `DocumentLimits::token_bytes` |
+| Prefix declarations | none, always given | `DocumentLimits::prefixes` |
+| Bytes of one event | 64 MiB, or four times `token_bytes` if that is more | `with_event_bytes_limit` |
+| Operands of an axiom that holds its whole list, and annotations of one item | 256 | `with_axiom_operand_limit` |
+| Nesting of annotations | 64 | fixed |
+| Source bytes, IRI bytes and nesting of a class expression or data range | none, always given; nesting at most 32 | `Limits` |
+| Bytes of an expression read by a parse function | 64 MiB, or four times `Limits::iri_bytes` if that is more | fixed |
+| Bytes, IRI bytes and nesting of rendered text | none, always given; nesting at most 32 | `RenderLimits` |
+
+The event and expression limits count what has to be held, not what was sent:
+a prefixed name counts with its namespace, so a few bytes that stand for a
+long IRI count in full. Each name, literal and nested expression counts 256
+bytes more for the structure around it. A server that reads many documents at
+once should set a lower limit than the default.
+
+The number of events has no limit, and neither has the length of the document:
+limit the source for that. Text in an error, such as an unknown prefix, is at
+most one token. Time is proportional to the length of the document after
+expansion, also when it arrives a byte at a time.
+
+`ManchesterReader::error_position` returns the byte offset and line at which
+reading failed, whatever the reads of the source were. For a parse function,
+`ParseError::offset` returns the byte, and `DocumentPosition` finds its line.
+
+The futures of `next_event` and `write_event` are `Send` for a source or sink
+that is. Dropping one that was polled and is not ready loses a part of an
+event, so every later call returns `Stopped`; no wrong data follows. The parse
+and render functions do no I/O.
+
+```rust
+use std::num::NonZeroUsize;
+
+use owl_manchester_codec::{DocumentEvent, DocumentLimits, ManchesterReader};
+use tokio::io::{AsyncRead, AsyncReadExt};
+
+async fn check_upload(upload: impl AsyncRead + Unpin + Send) -> Result<usize, String> {
+    let size = |bytes| NonZeroUsize::new(bytes).expect("not zero");
+    let limits = DocumentLimits { token_bytes: size(64 << 10), prefixes: 256 };
+    let mut reader = ManchesterReader::new(upload.take(100 << 20), limits)
+        .with_event_bytes_limit(size(4 << 20));
+    let mut axioms = 0;
+    loop {
+        match reader.next_event().await {
+            Ok(Some(event)) => axioms += usize::from(matches!(event, DocumentEvent::Axiom(_))),
+            Ok(None) => return Ok(axioms),
+            Err(error) => {
+                return Err(match reader.error_position() {
+                    Some(position) => format!("{position}: {error}"),
+                    None => error.to_string(),
+                });
+            }
+        }
+    }
+}
+```
 
 ## Writing ontology documents
 

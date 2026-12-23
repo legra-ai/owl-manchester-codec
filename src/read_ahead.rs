@@ -55,6 +55,11 @@ impl<R> ReadAhead<R> {
         &self.bytes[self.start..]
     }
 
+    /// Everything in the buffer, consumed or not.
+    pub(crate) fn whole(&self) -> &[u8] {
+        &self.bytes
+    }
+
     pub(crate) fn consume(&mut self, count: usize) {
         self.start = (self.start + count).min(self.bytes.len());
     }

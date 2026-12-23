@@ -2,9 +2,12 @@ use std::num::NonZeroUsize;
 
 use iri_rfc3987::Iri;
 use owl_structural_model::{Annotation, Axiom, OntologyId};
+use rdf_structural_model::DocumentPosition;
 use tokio::io::AsyncRead;
 
-use crate::{Limits, NameRole, budget::MemoryPlan, prefixes::DocumentPrefixes};
+use crate::{
+    Limits, NameRole, budget::MemoryPlan, event_budget::EventBudget, prefixes::DocumentPrefixes,
+};
 
 mod annotation;
 mod buffers;
@@ -82,6 +85,9 @@ pub struct ManchesterReader<R> {
     class_expressions: Option<ClassExpressions>,
     blank_scope: Option<Iri<String>>,
     axiom_operand_limit: NonZeroUsize,
+    /// What the event being read may still hold.
+    event_budget: EventBudget,
+    failed_at: Option<DocumentPosition>,
 }
 
 impl<R: AsyncRead + Unpin> ManchesterReader<R> {
@@ -133,6 +139,36 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         self
     }
 
+    /// Set the maximum size of one event, which bounds the memory it takes.
+    ///
+    /// Every IRI, literal and blank node counts with its text after prefix
+    /// expansion, including the document scope of a blank node, and 256 bytes
+    /// for the structure around it; so does every nested class expression and
+    /// data range. The default is 64 MiB, or four times
+    /// [`DocumentLimits::token_bytes`] if that is more.
+    #[must_use]
+    pub fn with_event_bytes_limit(mut self, limit: NonZeroUsize) -> Self {
+        self.event_budget = EventBudget::new(limit.get());
+        self
+    }
+
+    /// The byte offset and line at which reading failed: the place the error
+    /// reports, also inside a class expression or data range.
+    ///
+    /// `None` until reading fails, and also when that says nothing about the
+    /// document: the source failed, a read was cancelled, the reader had
+    /// stopped already, or [`Limits::depth`] is not a valid setting. The
+    /// position does not depend on how the source divides the document into
+    /// reads.
+    pub const fn error_position(&self) -> Option<DocumentPosition> {
+        self.failed_at
+    }
+
+    /// Read the next event; `None` after [`DocumentEvent::End`].
+    ///
+    /// Dropping the future once it was polled and before it is ready stops
+    /// the reader, because a part of an event may have been consumed: every
+    /// later call returns [`ReadError::Stopped`].
     pub async fn next_event(&mut self) -> Result<Option<DocumentEvent>, ReadError> {
         if self.stopped {
             return Err(ReadError::Stopped);
@@ -141,8 +177,16 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             return Ok(None);
         }
         self.stopped = true;
-        let event = self.event().await?;
-        self.stopped = false;
-        Ok(Some(event))
+        self.event_budget.start_event();
+        match self.event().await {
+            Ok(event) => {
+                self.stopped = false;
+                Ok(Some(event))
+            }
+            Err(error) => {
+                self.failed_at = error.offset().map(|offset| self.lexer.position(offset));
+                Err(error)
+            }
+        }
     }
 }

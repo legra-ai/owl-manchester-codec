@@ -1,6 +1,7 @@
 use iri_rfc3987::Iri;
 use owl_structural_model::{ConstrainingFacet, DataRange, FacetRestriction, OwlDatatype};
 
+use crate::event_budget::EventBudget;
 use crate::tokens::TokenBuffer;
 use crate::{Kind, Limits, Name, NameRole, ParseError, Parser, Token, reserved};
 
@@ -11,6 +12,9 @@ use crate::{Kind, Limits, Name, NameRole, ParseError, Parser, Token, reserved};
 /// datatype keywords. Literal enumerations and datatype restrictions are
 /// represented structurally. Facet applicability and value checks belong
 /// to OWL validation.
+///
+/// The input may come from an unknown sender: see
+/// [`parse_class_expression`](crate::parse_class_expression) for the limits.
 pub fn parse_data_range(
     input: &str,
     limits: Limits,
@@ -19,7 +23,8 @@ pub fn parse_data_range(
     limits.admit(input.len())?;
     let mut tokens = TokenBuffer::default();
     tokens.lex_text(input)?;
-    parse_data_range_tokens(&tokens, input.len(), limits, resolve)
+    let mut budget = EventBudget::for_names(limits.iri_bytes.get());
+    parse_data_range_tokens(&tokens, input.len(), limits, resolve, &mut budget)
 }
 
 /// Parse a data range from tokens lexed from `span` source bytes.
@@ -28,9 +33,10 @@ pub(crate) fn parse_data_range_tokens(
     span: usize,
     limits: Limits,
     resolve: impl FnMut(Name<'_>, NameRole) -> Option<Iri<String>>,
+    budget: &mut EventBudget,
 ) -> Result<DataRange, ParseError> {
     limits.admit(span)?;
-    let mut parser = Parser::new(tokens, span, limits, None, resolve);
+    let mut parser = Parser::new(tokens, span, limits, None, resolve, budget);
     let range = parser.data_range(0)?;
     parser.require_end("end of data range")?;
     Ok(range)
@@ -67,6 +73,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
 
     pub(crate) fn data_primary(&mut self, depth: usize) -> Result<DataRange, ParseError> {
         let start = self.peek()?.offset;
+        self.charge(0, start)?;
         if self.word("not")? {
             return self
                 .data_atomic(self.descend(depth, start)?)

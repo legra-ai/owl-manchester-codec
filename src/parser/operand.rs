@@ -37,6 +37,10 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
                     offset: token.offset,
                 })?;
                 self.check_iri_len(scope.as_str(), token.offset)?;
+                self.charge(
+                    scope.as_str().len().saturating_add(label.len()),
+                    token.offset,
+                )?;
                 BlankNodeId::try_new(scope.clone(), label.to_owned())
                     .map(Individual::anonymous)
                     .map_err(|_| ParseError::Syntax {
@@ -59,6 +63,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
         if let Kind::Number(digits, OwlNumberKind::Integer) = token.kind
             && (digits == "0" || !digits.starts_with(['0', '+', '-']))
         {
+            self.charge(digits.len(), token.offset)?;
             return Cardinality::try_new(digits).map_err(ParseError::Structure);
         }
         Err(ParseError::Syntax {
@@ -132,6 +137,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
     ) -> Result<Iri<String>, ParseError> {
         let iri = (self.resolve)(name, role).ok_or(ParseError::Unresolved { role, offset })?;
         self.check_iri_len(iri.as_str(), offset)?;
+        self.charge(iri.as_str().len(), offset)?;
         Ok(iri)
     }
 

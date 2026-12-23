@@ -8,6 +8,7 @@ use super::{DocumentEvent, Kind, ManchesterReader, ReadError, Stage, Token, onto
 use crate::{
     Name,
     data_range::datatype_keyword,
+    event_budget::Exceeded,
     prefixes::{AbbreviatedIri, DocumentPrefixes},
     reserved,
 };
@@ -23,6 +24,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     pub(super) async fn prefix(&mut self) -> Result<DocumentEvent, ReadError> {
         let token = self.required("prefix name").await?;
         let offset = token.offset;
+        self.lexer.start_item_at_token();
         let Kind::Word(word) = token.kind else {
             return Err(ReadError::PrefixDeclaration { offset });
         };
@@ -77,11 +79,12 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         self.resolve_iri(token).map(Some)
     }
 
-    pub(super) fn resolve_datatype(&self, token: Token) -> Result<Iri<String>, ReadError> {
+    pub(super) fn resolve_datatype(&mut self, token: Token) -> Result<Iri<String>, ReadError> {
         if let Kind::Word(word) = &token.kind
             && let Some(datatype) = datatype_keyword(word)
         {
             self.check_iri_limit(datatype.as_str().len(), token.offset)?;
+            self.charge(datatype.as_str().len(), token.offset)?;
             Ok(Iri::parse(datatype.as_str())
                 .expect("built-in OWL datatype IRI is valid")
                 .into())
@@ -90,10 +93,13 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         }
     }
 
-    pub(super) fn resolve_iri(&self, token: Token) -> Result<Iri<String>, ReadError> {
+    pub(super) fn resolve_iri(&mut self, token: Token) -> Result<Iri<String>, ReadError> {
         let offset = token.offset;
         match token.kind {
-            Kind::FullIri(value) => self.full_iri(value, offset),
+            Kind::FullIri(value) => {
+                self.charge(value.as_str().len(), offset)?;
+                self.full_iri(value, offset)
+            }
             Kind::Word(word) if !reserved(&word) => {
                 let name = match word.form() {
                     WordForm::Bare => AbbreviatedIri::of_lexed(&word),
@@ -115,6 +121,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                     },
                 })?;
                 self.check_iri_limit(iri.as_str().len(), offset)?;
+                self.charge(iri.as_str().len(), offset)?;
                 Ok(iri)
             }
             _ => Err(ReadError::Syntax {
@@ -122,6 +129,13 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 offset,
             }),
         }
+    }
+
+    /// Count a part of the event at `offset` with `text` bytes of its own.
+    pub(super) fn charge(&mut self, text: usize, offset: usize) -> Result<(), ReadError> {
+        self.event_budget
+            .charge(text)
+            .map_err(|Exceeded { limit }| ReadError::EventLimit { limit, offset })
     }
 
     pub(super) fn check_iri_limit(&self, length: usize, offset: usize) -> Result<(), ReadError> {

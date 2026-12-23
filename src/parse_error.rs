@@ -39,7 +39,34 @@ pub enum ParseError {
     ResolutionMismatch {
         offset: usize,
     },
+    /// The names, literals and nested expressions take more than `limit`
+    /// bytes once names are resolved.
+    ExpandedLimit {
+        limit: usize,
+        offset: usize,
+    },
     Structure(StructuralModelError),
+}
+
+impl ParseError {
+    /// The byte of the input at which parsing failed, if the error is about
+    /// one place. `DocumentPosition::START.after(&input.as_bytes()[..offset])`
+    /// tells its line.
+    #[must_use]
+    pub const fn offset(&self) -> Option<usize> {
+        match self {
+            Self::IriLimit { offset, .. }
+            | Self::DepthLimit { offset, .. }
+            | Self::Syntax { offset, .. }
+            | Self::Unsupported { offset }
+            | Self::Unresolved { offset, .. }
+            | Self::AmbiguousProperty { offset }
+            | Self::UnresolvedProperty { offset }
+            | Self::ResolutionMismatch { offset }
+            | Self::ExpandedLimit { offset, .. } => Some(*offset),
+            Self::InputLimit { .. } | Self::InvalidDepth | Self::Structure(_) => None,
+        }
+    }
 }
 
 impl fmt::Display for ParseError {
@@ -72,6 +99,12 @@ impl fmt::Display for ParseError {
             }
             Self::ResolutionMismatch { offset } => {
                 write!(f, "resolver changed a fixed IRI at byte {offset}")
+            }
+            Self::ExpandedLimit { limit, offset } => {
+                write!(
+                    f,
+                    "expression exceeds {limit} bytes once names are resolved, at byte {offset}"
+                )
             }
             Self::Structure(error) => error.fmt(f),
         }

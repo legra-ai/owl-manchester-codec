@@ -101,7 +101,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             if count == limit {
                 return Err(ReadError::AxiomOperandLimit { limit, offset });
             }
-            let start = self.lexer.offset();
+            let start = self.lexer.start_item();
             let (annotations, token) = self.annotated_token("property operand").await?;
             let operand_offset = token.offset;
             let property = self.key_property(token).await?;

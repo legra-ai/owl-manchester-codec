@@ -41,6 +41,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         nodes: &mut usize,
     ) -> Result<ParsedAnnotation, ReadError> {
         let mut property = self.reserve_annotation_property(nodes).await?;
+        // bounded: ANNOTATION_DEPTH lists, together `axiom_operand_limit`.
         let mut frames: Vec<Vec<Annotation>> = Vec::new();
         'item: loop {
             while matches!(&property.kind, Kind::Word(word) if word == "Annotations:") {
@@ -147,6 +148,9 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         anonymous_keyword: &'static str,
     ) -> Result<IndividualOrLiteral, ReadError> {
         let offset = token.offset;
+        if let Kind::Quoted(lexical) | Kind::Number(lexical, _) = &token.kind {
+            self.charge(lexical.len(), offset)?;
+        }
         let literal = match token.kind {
             Kind::Quoted(lexical) => self.quoted_literal(lexical).await?,
             Kind::Number(ref lexical, kind) => NumberLiteral::new(lexical, kind).literal(),
@@ -167,13 +171,13 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         match suffix.kind {
             Kind::DatatypeMarker => {
                 let adjacent = self.lexer.offset();
-                let token = self.required("literal datatype").await?;
-                if token.offset != adjacent {
+                if self.lexer.at_blank().await? {
                     return Err(ReadError::Syntax {
                         expected: "datatype adjacent to ^^",
                         offset: adjacent,
                     });
                 }
+                let token = self.required("literal datatype").await?;
                 let datatype = self.resolve_datatype(token)?;
                 OwlLiteral::typed(lexical, datatype).map_err(|_| ReadError::Syntax {
                     expected: "datatype without language or direction facets",
@@ -185,7 +189,10 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                     expected: "BCP 47 language tag",
                     offset: suffix.offset,
                 })?;
-                Ok(OwlLiteral::language_tagged(lexical, language))
+                let literal = OwlLiteral::language_tagged(lexical, language);
+                let datatype = literal.metadata().datatype().as_str();
+                self.check_iri_limit(datatype.len(), suffix.offset)?;
+                Ok(literal)
             }
             _ => Err(ReadError::Syntax {
                 expected: "literal suffix",

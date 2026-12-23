@@ -53,6 +53,10 @@ impl<W: AsyncWrite + Unpin> ManchesterWriter<W> {
         self
     }
 
+    /// Write one event.
+    ///
+    /// Dropping the future once it was polled and before it is ready stops
+    /// the writer: every later call returns [`WriteError::Stopped`].
     pub async fn write_event(&mut self, event: &DocumentEvent) -> Result<(), WriteError> {
         if self.stopped {
             return Err(WriteError::Stopped);
