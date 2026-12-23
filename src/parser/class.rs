@@ -52,6 +52,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
         form: PrimaryForm,
     ) -> Result<ClassExpression, ParseError> {
         let start = self.peek()?.offset;
+        self.charge(0, start)?;
         let negated = self.word("not")?;
         let depth = if negated {
             self.descend(depth, start)?

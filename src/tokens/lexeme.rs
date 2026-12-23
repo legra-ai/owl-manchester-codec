@@ -70,9 +70,11 @@ impl<'a> Lexeme<'a> {
     fn number_or_name(input: &mut Input<'a>) -> Result<Self, LexFailure> {
         let start = input.checkpoint();
         match manchester_number(input) {
-            Ok(number) if Self::bounded(input, "number").is_ok() => {
-                return Ok(Self::Number(number));
-            }
+            Ok(number) => match Self::bounded(input, "number") {
+                Ok(()) => return Ok(Self::Number(number)),
+                Err(LexFailure::Incomplete) => return Err(LexFailure::Incomplete),
+                Err(_) => input.reset(&start),
+            },
             Err(ErrMode::Incomplete(_)) => return Err(LexFailure::Incomplete),
             _ => input.reset(&start),
         }
@@ -100,19 +102,24 @@ impl<'a> Lexeme<'a> {
         let window: &[u8] = input;
         match window.first() {
             Some(&byte) if ManchesterPunctuation::is_delimiter(byte) => Ok(()),
-            Some(&byte) if !byte.is_ascii() && Self::invalid_utf8(window) => Err(LexFailure::Utf8),
+            Some(&byte) if !byte.is_ascii() => Err(Self::unexpected_scalar(input, expected)),
             Some(_) => Err(LexFailure::Invalid(expected)),
             None if input.is_partial() => Err(LexFailure::Incomplete),
             None => Ok(()),
         }
     }
 
-    /// Whether the scalar starting `window` is not UTF-8.
-    fn invalid_utf8(window: &[u8]) -> bool {
-        let scalar = &window[..window.len().min(4)];
-        match core::str::from_utf8(scalar) {
-            Ok(_) => false,
-            Err(error) => error.valid_up_to() == 0 && error.error_len().is_some(),
+    /// Why the scalar at the start of `input` does not end a token.
+    fn unexpected_scalar(input: &Input<'a>, expected: &'static str) -> LexFailure {
+        let window: &[u8] = input;
+        match core::str::from_utf8(&window[..window.len().min(4)]) {
+            Err(error) if error.valid_up_to() == 0 => match error.error_len() {
+                Some(_) => LexFailure::Utf8,
+                // The rest of the scalar decides.
+                None if input.is_partial() => LexFailure::Incomplete,
+                None => LexFailure::Utf8,
+            },
+            _ => LexFailure::Invalid(expected),
         }
     }
 

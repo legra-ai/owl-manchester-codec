@@ -48,6 +48,11 @@ pub enum ReadError {
         limit: usize,
         offset: usize,
     },
+    /// The event takes more than `limit` bytes once names are expanded.
+    EventLimit {
+        limit: usize,
+        offset: usize,
+    },
     DataRange {
         offset: usize,
         error: ParseError,
@@ -58,6 +63,60 @@ pub enum ReadError {
         error: ParseError,
     },
     Stopped,
+}
+
+impl ReadError {
+    /// The error of a class operand that starts at `offset`.
+    pub(super) fn class_operand(offset: usize, error: ParseError) -> Self {
+        Self::event_limit(offset, &error).unwrap_or(Self::ClassExpression { offset, error })
+    }
+
+    /// The error of a data range that starts at `offset`.
+    pub(super) fn data_range(offset: usize, error: ParseError) -> Self {
+        Self::event_limit(offset, &error).unwrap_or(Self::DataRange { offset, error })
+    }
+
+    /// An operand shares the limit of its event.
+    fn event_limit(start: usize, error: &ParseError) -> Option<Self> {
+        match *error {
+            ParseError::ExpandedLimit { limit, offset } => Some(Self::EventLimit {
+                limit,
+                offset: start + offset,
+            }),
+            _ => None,
+        }
+    }
+
+    /// The document offset at which reading failed. `None` when the error
+    /// says nothing about the document.
+    pub(super) fn offset(&self) -> Option<usize> {
+        match self {
+            Self::Io(_) | Self::Stopped => None,
+            Self::ClassExpression {
+                error: ParseError::InvalidDepth,
+                ..
+            }
+            | Self::DataRange {
+                error: ParseError::InvalidDepth,
+                ..
+            } => None,
+            Self::Syntax { offset, .. }
+            | Self::Unsupported { offset, .. }
+            | Self::Utf8 { offset }
+            | Self::TokenLimit { offset, .. }
+            | Self::PrefixLimit { offset, .. }
+            | Self::PrefixDeclaration { offset }
+            | Self::UnknownPrefix { offset, .. }
+            | Self::AmbiguousPropertyRole { offset }
+            | Self::UnresolvedPropertyRole { offset }
+            | Self::AnnotationDepthLimit { offset, .. }
+            | Self::AxiomOperandLimit { offset, .. }
+            | Self::EventLimit { offset, .. } => Some(*offset),
+            Self::DataRange { offset, error } | Self::ClassExpression { offset, error } => {
+                Some(offset + error.offset().unwrap_or(0))
+            }
+        }
+    }
 }
 
 impl fmt::Display for ReadError {
@@ -110,6 +169,9 @@ impl fmt::Display for ReadError {
             }
             Self::AxiomOperandLimit { limit, offset } => {
                 write!(f, "construct at byte {offset} exceeds {limit} operands")
+            }
+            Self::EventLimit { limit, offset } => {
+                write!(f, "event exceeds {limit} bytes at byte {offset}")
             }
             Self::DataRange { offset, error } => {
                 write!(f, "data range starting at document byte {offset}: {error}")

@@ -1,0 +1,34 @@
+Prefix: : <urn:e:> # a comment
+Prefix: owl: <http://www.w3.org/2002/07/owl#>
+Prefix: é: <http://example.org/é/>
+Ontology: <urn:o> <urn:o:1>
+Import: <urn:i>
+Annotations: Annotations: rdfs:comment _:n rdfs:label "two
+lines, \"quoted\" \\ é"@en-GB, :m 1.5
+Datatype: D EquivalentTo: integer[>= 1, < 9] or {"a", "b"@nl, 3}
+Class: A
+  Annotations: rdfs:label "x"^^xsd:string
+  SubClassOf: B, not (C or é:C) and p some (B and p only C),
+    # inside
+    Annotations: :m "y" inverse p min 2 B, {i, _:j}, p Self, p value i,
+    d some (D or not integer), d exactly 1 float, d value "v"@en, A that p max 3
+  EquivalentTo: B DisjointWith: C
+  DisjointUnionOf: Annotations: :m :n B, C
+  HasKey: Annotations: :m 2 p inverse q d
+ObjectProperty: p
+  Domain: A Range: not B Characteristics: Functional, Transitive
+  SubPropertyOf: q EquivalentTo: q DisjointWith: inverse r InverseOf: q
+  SubPropertyChain: p o inverse q o r
+DataProperty: d Domain: A Range: integer[length 3] Characteristics: Functional
+AnnotationProperty: m Domain: A Range: integer SubPropertyOf: n
+Individual: i
+  Types: A, not B Facts: p j, not p _:j, d "4"^^xsd:integer, Annotations: :m -1.0E3F d "t"
+  SameAs: j DifferentFrom: k
+Individual: _:j Types: A
+EquivalentClasses: Annotations: :m 1 A, p some B
+DisjointClasses: A, B, C
+EquivalentProperties: p, q
+DisjointProperties: d, e
+SameIndividual: i, _:j
+DifferentIndividuals: i, j, k
+# the end

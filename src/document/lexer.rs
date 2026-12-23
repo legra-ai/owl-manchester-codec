@@ -2,6 +2,7 @@
 //! document bytes.
 
 use iri_rfc3987::Iri;
+use rdf_structural_model::DocumentPosition;
 use rdf_winnow::owl::{ManchesterPunctuation, OwlName, OwlNumberKind, owl_comment};
 use tokio::io::AsyncRead;
 
@@ -9,12 +10,15 @@ use super::ReadError;
 use crate::tokens::{LexFailure, Lexeme, TokenBuffer};
 
 mod buffers;
+mod end_scan;
 mod operand;
+mod places;
 mod source;
 mod word;
 
 pub(super) use buffers::LexerBuffers;
 pub(super) use operand::Operand;
+use places::Mark;
 use source::Source;
 pub(super) use word::{Word, WordForm};
 
@@ -70,11 +74,34 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
         self.source.offset()
     }
 
+    /// The position of `offset`, which an error reports.
+    pub fn position(&self, offset: usize) -> DocumentPosition {
+        self.source.position(offset)
+    }
+
+    /// The token read last is the keyword of a clause.
+    pub fn start_clause(&mut self) {
+        self.source.places.start_clause();
+    }
+
+    /// A list item starts here. Returns the offset.
+    pub fn start_item(&mut self) -> usize {
+        let offset = self.source.offset();
+        self.source.places.mark(Mark::Item, offset);
+        offset
+    }
+
+    /// The token read last starts a list item or a declaration.
+    pub fn start_item_at_token(&mut self) {
+        self.source.places.start_item_at_token();
+    }
+
     pub async fn next(&mut self) -> Result<Option<Token>, ReadError> {
         if self.skip_blank().await?.is_none() {
             return Ok(None);
         }
         let offset = self.source.offset();
+        self.source.places.mark(Mark::Token, offset);
         let kind = self
             .source
             .lex(|input| Lexeme::read(input, false).map(Kind::of))
@@ -104,6 +131,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
                 return Ok(next);
             }
             let offset = self.source.offset();
+            self.source.places.mark(Mark::Comment, offset);
             self.source
                 .lex(|input| Lexeme::attempt(owl_comment(input).map(|_| ()), "comment"))
                 .await?
@@ -119,6 +147,15 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
         }
         self.source.consume(1);
         Ok(true)
+    }
+
+    /// Whether whitespace or a comment follows directly.
+    pub async fn at_blank(&mut self) -> Result<bool, ReadError> {
+        let window = self.source.window().await?;
+        Ok(matches!(
+            window.first(),
+            Some(b' ' | b'\t' | b'\r' | b'\n' | b'#')
+        ))
     }
 
     /// A `^^` or language tag directly after a literal.

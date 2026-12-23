@@ -1,6 +1,7 @@
 use owl_structural_model::{Axiom, Entity, EntityKind, Individual};
 use tokio::io::AsyncRead;
 
+use super::frame::NamedSubject;
 use super::{
     DocumentEvent, FrameList, FrameSubject, IndividualRelation, Kind, ManchesterReader,
     PropertyList, ReadError, Stage, Token, WholeClassAxiom, entity_kind, frame_clause,
@@ -24,6 +25,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 Some(token) => Some(token),
                 None => self.lexer.next().await?,
             };
+            self.lexer.start_clause();
             let Some(Token {
                 kind: Kind::Word(keyword),
                 offset,
@@ -70,7 +72,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             ("SubPropertyChain:", Stage::Frame { subject, .. })
                 if subject.kind() == EntityKind::ObjectProperty =>
             {
-                self.property_chain(subject.entity().iri().clone(), offset)
+                self.property_chain(subject.clone().into_iri(), offset)
                     .await
             }
             (
@@ -87,17 +89,16 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                         offset,
                     });
                 }
-                self.datatype_definition(subject.entity().iri().clone())
-                    .await
+                self.datatype_definition(subject.clone().into_iri()).await
             }
             ("HasKey:", Stage::Frame { subject, .. }) if subject.kind() == EntityKind::Class => {
-                self.has_key(subject.entity().iri().clone(), offset).await
+                self.has_key(subject.clone().into_iri(), offset).await
             }
             ("DisjointUnionOf:", Stage::Frame { subject, .. })
                 if subject.kind() == EntityKind::Class =>
             {
                 self.whole_class_axiom(
-                    WholeClassAxiom::DisjointUnion(subject.entity().iri().clone()),
+                    WholeClassAxiom::DisjointUnion(subject.clone().into_iri()),
                     offset,
                 )
                 .await
@@ -165,18 +166,16 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         let token = self.required("frame subject").await?;
         let subject = match kind {
             EntityKind::NamedIndividual => match self.resolve_individual(token, "Individual:")? {
-                Individual::Named(iri) => FrameSubject::Named(Entity::new(kind, iri)),
+                Individual::Named(iri) => FrameSubject::named(kind, iri),
                 Individual::Anonymous(blank) => FrameSubject::Anonymous(blank),
             },
-            EntityKind::Datatype => {
-                FrameSubject::Named(Entity::new(kind, self.resolve_datatype(token)?))
-            }
-            _ => FrameSubject::Named(Entity::new(kind, self.resolve_iri(token)?)),
+            EntityKind::Datatype => FrameSubject::named(kind, self.resolve_datatype(token)?),
+            _ => FrameSubject::named(kind, self.resolve_iri(token)?),
         };
         let declaration = match &subject {
-            FrameSubject::Named(entity) => Some(DocumentEvent::Axiom(Box::new(
-                Axiom::declaration(entity.clone()),
-            ))),
+            FrameSubject::Named(NamedSubject { kind, iri }) => Some(DocumentEvent::Axiom(
+                Box::new(Axiom::declaration(Entity::new(*kind, iri.clone()))),
+            )),
             FrameSubject::Anonymous(_) => None,
         };
         self.stage = Stage::Frame {

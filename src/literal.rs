@@ -8,6 +8,9 @@ use crate::{Kind, Name, NameRole, ParseError, Parser};
 impl<F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'_, F> {
     pub(crate) fn literal(&mut self) -> Result<OwlLiteral, ParseError> {
         let token = self.take()?;
+        if let Kind::Quoted(lexical) | Kind::Number(lexical, _) = token.kind {
+            self.charge(lexical.len(), token.offset)?;
+        }
         let literal = match token.kind {
             Kind::Quoted(lexical) => self.quoted_literal(lexical)?,
             Kind::Number(lexical, kind) => NumberLiteral::new(lexical, kind).literal(),

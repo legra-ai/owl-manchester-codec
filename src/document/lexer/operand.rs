@@ -39,6 +39,8 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
     ) -> Result<Operand, ReadError> {
         self.operand.clear();
         let start = self.source.offset();
+        self.source.places.start_operand(start, limit);
+        // bounded: one byte per source byte of the operand, at most `limit`.
         let mut closers = Vec::new();
         let mut facets = FacetScope::default();
         let mut has_operand = false;
@@ -106,6 +108,10 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
             }
             has_operand = true;
         };
+        self.source.places.end_operand();
+        if let Some(token) = &boundary {
+            self.source.places.mark_boundary(token.offset);
+        }
         let span = boundary
             .as_ref()
             .map_or(self.source.offset(), |token| token.offset)

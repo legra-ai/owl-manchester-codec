@@ -4,6 +4,7 @@ mod budget;
 mod class_expression;
 mod data_range;
 mod document;
+mod event_budget;
 mod limits;
 mod literal;
 mod name;
@@ -26,6 +27,7 @@ pub use memory_budget::reader::{MemoryBudget, MemoryBudgetError};
 pub use name::{Name, NameRole};
 pub use parse_error::ParseError;
 pub(crate) use parser::{Kind, Parser, Token, frame_keyword, reserved};
+pub use rdf_structural_model::DocumentPosition;
 pub use render::{
     RenderError, RenderLimits, render_class_expression, render_data_range, render_individual_fact,
 };

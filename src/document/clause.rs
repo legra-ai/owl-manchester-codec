@@ -21,34 +21,36 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                     class,
                     boundary,
                 } = self.class_operand(clause.spelling(), kind).await?;
-                let subject = ClassExpression::named(subject.entity().iri().clone());
+                let subject = ClassExpression::named(subject.into_iri());
                 (
                     clause.axiom(subject, class).with_annotations(annotations),
                     boundary,
                 )
             }
             FrameList::PropertyDescription(clause) => {
-                self.property_description(clause, subject.entity().iri().clone())
+                self.property_description(clause, subject.into_iri())
                     .await?
             }
             FrameList::PropertyRelation(relation) => {
-                let axiom = self.property_relation(relation, subject.entity()).await?;
+                let axiom = self
+                    .property_relation(relation, subject.into_named())
+                    .await?;
                 (axiom, self.lexer.next().await?)
             }
             FrameList::PropertyCharacteristic => {
-                self.property_characteristic(subject.entity()).await?
+                self.property_characteristic(subject.into_named()).await?
             }
-            FrameList::IndividualType => self.individual_type(subject.individual()).await?,
-            FrameList::IndividualFact => self.individual_fact(subject.individual()).await?,
+            FrameList::IndividualType => self.individual_type(subject.into_individual()).await?,
+            FrameList::IndividualFact => self.individual_fact(subject.into_individual()).await?,
             FrameList::IndividualRelation(relation) => {
-                self.individual_relation(relation, subject.individual())
+                self.individual_relation(relation, subject.into_individual())
                     .await?
             }
             FrameList::Annotations => {
                 let annotation = self.annotation_item(&mut 0).await?;
                 let axiom = Axiom::annotation_assertion(
                     annotation.property,
-                    subject.annotation_subject(),
+                    subject.into_annotation_subject(),
                     annotation.value,
                 )
                 .with_annotations(annotation.annotations);
@@ -56,7 +58,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             }
             FrameList::AnnotationProperty(clause) => {
                 let axiom = self
-                    .annotation_property_clause(clause, subject.entity().iri().clone())
+                    .annotation_property_clause(clause, subject.into_iri())
                     .await?;
                 (axiom, self.lexer.next().await?)
             }
@@ -82,7 +84,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             if operands.len() == limit {
                 return Err(ReadError::AxiomOperandLimit { limit, offset });
             }
-            let start = self.lexer.offset();
+            let start = self.lexer.start_item();
             let AnnotatedClass {
                 annotations,
                 class,
