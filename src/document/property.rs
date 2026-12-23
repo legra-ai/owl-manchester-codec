@@ -1,12 +1,13 @@
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    Axiom, AxiomAnnotations, DataRange, Entity, EntityKind, ObjectPropertyChain,
-    ObjectPropertyExpression, SubObjectPropertyExpression, UnaryDataRange,
+    Axiom, AxiomAnnotations, DataRange, EntityKind, ObjectPropertyChain, ObjectPropertyExpression,
+    SubObjectPropertyExpression, UnaryDataRange,
 };
 use tokio::io::AsyncRead;
 
 use super::{
     DocumentEvent, Kind, ManchesterReader, ReadError, Stage, Token,
+    frame::NamedSubject,
     operand::{AnnotatedClass, CapturedOperand},
     resolve_document_name, unannotated_list_operand,
 };
@@ -73,7 +74,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     pub(super) async fn property_relation(
         &mut self,
         relation: PropertyRelation,
-        entity: &Entity,
+        entity: NamedSubject,
     ) -> Result<Axiom, ReadError> {
         let (annotations, token) = self.annotated_token("property operand").await?;
         Ok(self
@@ -85,18 +86,18 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     async fn unannotated_property_relation(
         &mut self,
         relation: PropertyRelation,
-        entity: &Entity,
+        entity: NamedSubject,
         token: Token,
     ) -> Result<Axiom, ReadError> {
         use PropertyRelation::*;
-        if entity.kind() == EntityKind::DataProperty {
+        if entity.kind == EntityKind::DataProperty {
             if matches!(&token.kind, Kind::Word(word) if word == "inverse") {
                 return Err(ReadError::Syntax {
                     expected: "named data property",
                     offset: token.offset,
                 });
             }
-            let subject = entity.iri().clone();
+            let subject = entity.iri;
             let operand = self.resolve_iri(token)?;
             return Ok(match relation {
                 SubPropertyOf => Axiom::sub_data_property_of(subject, operand),
@@ -107,7 +108,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 InverseOf => unreachable!("InverseOf is an object property clause"),
             });
         }
-        let subject = ObjectPropertyExpression::named(entity.iri().clone());
+        let subject = ObjectPropertyExpression::named(entity.iri);
         let operand = self.object_property_operand(token).await?;
         Ok(match relation {
             SubPropertyOf => Axiom::sub_object_property_of(
@@ -124,7 +125,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
 
     pub(super) async fn property_characteristic(
         &mut self,
-        entity: &Entity,
+        entity: NamedSubject,
     ) -> Result<(Axiom, Option<Token>), ReadError> {
         let (annotations, token) = self.annotated_token("property characteristic").await?;
         let (axiom, boundary) = self.characteristic(entity, token).await?;
@@ -133,10 +134,10 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
 
     async fn characteristic(
         &mut self,
-        entity: &Entity,
+        entity: NamedSubject,
         token: Token,
     ) -> Result<(Axiom, Option<Token>), ReadError> {
-        let expected = if entity.kind() == EntityKind::DataProperty {
+        let expected = if entity.kind == EntityKind::DataProperty {
             "Functional data property characteristic"
         } else {
             "object property characteristic"
@@ -147,7 +148,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 offset: token.offset,
             });
         };
-        if entity.kind() == EntityKind::DataProperty {
+        if entity.kind == EntityKind::DataProperty {
             if word != "Functional" {
                 return Err(ReadError::Syntax {
                     expected,
@@ -165,12 +166,9 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                     offset,
                 });
             }
-            return Ok((
-                Axiom::functional_data_property(entity.iri().clone()),
-                boundary,
-            ));
+            return Ok((Axiom::functional_data_property(entity.iri), boundary));
         }
-        let property = ObjectPropertyExpression::named(entity.iri().clone());
+        let property = ObjectPropertyExpression::named(entity.iri);
         let axiom = match word.as_str() {
             "Functional" => Axiom::functional_object_property(property),
             "InverseFunctional" => Axiom::inverse_functional_object_property(property),

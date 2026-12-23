@@ -1,6 +1,6 @@
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    AnnotationSubject, Axiom, BlankNodeId, ClassExpression, Entity, EntityKind, Individual,
+    AnnotationSubject, Axiom, BlankNodeId, ClassExpression, EntityKind, Individual,
 };
 
 use super::{IndividualRelation, PropertyDescriptionClause, PropertyRelation};
@@ -23,37 +23,52 @@ pub(super) enum Stage {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum FrameSubject {
-    Named(Entity),
+    Named(NamedSubject),
     Anonymous(BlankNodeId),
 }
 
+/// The named entity a frame is about. Its IRI can be moved into an axiom.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct NamedSubject {
+    pub(super) kind: EntityKind,
+    pub(super) iri: Iri<String>,
+}
+
 impl FrameSubject {
+    pub(super) fn named(kind: EntityKind, iri: Iri<String>) -> Self {
+        Self::Named(NamedSubject { kind, iri })
+    }
+
     pub(super) fn kind(&self) -> EntityKind {
         match self {
-            Self::Named(entity) => entity.kind(),
+            Self::Named(named) => named.kind,
             // Both forms use the individual-frame clause grammar.
             Self::Anonymous(_) => EntityKind::NamedIndividual,
         }
     }
 
-    pub(super) fn entity(&self) -> &Entity {
+    pub(super) fn into_named(self) -> NamedSubject {
         match self {
-            Self::Named(entity) => entity,
+            Self::Named(named) => named,
             Self::Anonymous(_) => unreachable!("a non-individual frame has a named entity"),
         }
     }
 
-    pub(super) fn individual(&self) -> Individual {
+    pub(super) fn into_iri(self) -> Iri<String> {
+        self.into_named().iri
+    }
+
+    pub(super) fn into_individual(self) -> Individual {
         match self {
-            Self::Named(entity) => Individual::named(entity.iri().clone()),
-            Self::Anonymous(blank) => Individual::anonymous(blank.clone()),
+            Self::Named(named) => Individual::named(named.iri),
+            Self::Anonymous(blank) => Individual::anonymous(blank),
         }
     }
 
-    pub(super) fn annotation_subject(&self) -> AnnotationSubject {
+    pub(super) fn into_annotation_subject(self) -> AnnotationSubject {
         match self {
-            Self::Named(entity) => AnnotationSubject::Iri(entity.iri().clone()),
-            Self::Anonymous(blank) => AnnotationSubject::AnonymousIndividual(blank.clone()),
+            Self::Named(named) => AnnotationSubject::Iri(named.iri),
+            Self::Anonymous(blank) => AnnotationSubject::AnonymousIndividual(blank),
         }
     }
 }
