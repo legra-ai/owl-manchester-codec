@@ -1,6 +1,7 @@
 use std::num::NonZeroUsize;
 
 use iri_rfc3987::Iri;
+use owl_structural_model::{Comment, EventComments};
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use super::{WriteError, event::EventWriter};
@@ -68,10 +69,48 @@ impl<W: AsyncWrite + Unpin> ManchesterWriter<W> {
     /// Dropping the future once it was polled and before it is ready stops
     /// the writer: every later call returns [`WriteError::Stopped`].
     pub async fn write_event(&mut self, event: &DocumentEvent) -> Result<(), WriteError> {
+        self.write_commented(event, EventComments::default()).await
+    }
+
+    /// Write one event with the comments above and beside it. The output
+    /// limit is for all of them together, and if the event is refused, no
+    /// comment is written. A comment above an axiom that opens a frame is
+    /// above the frame.
+    ///
+    /// A comment ends with its line in this syntax. So one of several lines
+    /// becomes as many comments, and of those beside the event only the
+    /// first stays there, if it is a single line. The others go above it. An
+    /// empty line follows a comment that is
+    /// [detached](Comment::is_detached).
+    pub async fn write_commented(
+        &mut self,
+        event: &DocumentEvent,
+        comments: EventComments<'_>,
+    ) -> Result<(), WriteError> {
         if self.stopped {
             return Err(WriteError::Stopped);
         }
-        let text = self.events.render(event)?;
+        let text = self.events.render(event, comments)?;
+        self.deliver(&text).await
+    }
+
+    /// Write comments that belong to no event, each on lines of its own:
+    /// those of the document before its first event or after
+    /// [`DocumentEvent::End`]. An empty line follows one that is
+    /// [detached](Comment::is_detached).
+    ///
+    /// Together they are limited as one event is. The syntax does not mark
+    /// the end of an ontology, so a reader takes the comments after the last
+    /// axiom as those above [`DocumentEvent::End`].
+    pub async fn write_comments(&mut self, comments: &[Comment]) -> Result<(), WriteError> {
+        if self.stopped {
+            return Err(WriteError::Stopped);
+        }
+        let text = self.events.comments(comments)?;
+        self.deliver(&text).await
+    }
+
+    async fn deliver(&mut self, text: &str) -> Result<(), WriteError> {
         self.stopped = true;
         self.sink.write_all(text.as_bytes()).await?;
         if self.events.is_done() {

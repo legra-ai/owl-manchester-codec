@@ -4,6 +4,7 @@
 
 mod annotation;
 mod clause;
+mod comments;
 mod error;
 mod event;
 mod miscellaneous;
