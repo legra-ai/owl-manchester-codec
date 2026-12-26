@@ -258,14 +258,23 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         &mut self,
         token: Token,
     ) -> Result<(Iri<String>, bool, usize), ReadError> {
-        let inverse = matches!(&token.kind, Kind::Word(word) if word == "inverse");
-        let token = if inverse {
-            self.required("inverse object property IRI").await?
-        } else {
-            token
-        };
+        if !matches!(&token.kind, Kind::Word(word) if word == "inverse") {
+            let offset = token.offset;
+            return Ok((self.resolve_iri(token)?, false, offset));
+        }
+        let expected = "inverse object property IRI";
+        let mut token = self.required(expected).await?;
+        // The OWL API writes the property in parentheses.
+        let grouped = matches!(token.kind, Kind::OpenGroup);
+        if grouped {
+            token = self.required(expected).await?;
+        }
         let offset = token.offset;
-        Ok((self.resolve_iri(token)?, inverse, offset))
+        let iri = self.resolve_iri(token)?;
+        if grouped {
+            self.lexer.close_group().await?;
+        }
+        Ok((iri, true, offset))
     }
 
     pub(super) async fn datatype_definition(

@@ -63,18 +63,12 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
         let expression = match first.kind {
             Kind::Open if form == PrimaryForm::Any => {
                 let expression = self.disjunction(self.descend(depth, first.offset)?)?;
-                let close = self.take()?;
-                if !matches!(close.kind, Kind::Close) {
-                    return Err(ParseError::Syntax {
-                        expected: "closing parenthesis",
-                        offset: close.offset,
-                    });
-                }
+                self.close()?;
                 expression
             }
             Kind::OpenEnumeration if form == PrimaryForm::Any => self.enumeration()?,
             Kind::Word("inverse") => {
-                let property = self.take()?;
+                let property = self.inverse_operand()?;
                 self.restriction(property, depth, true, PrimaryForm::Restriction)?
             }
             kind if kind.is_name() => self.restriction(first, depth, false, form)?,
@@ -92,6 +86,29 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
             ClassExpression::object_complement_of(expression)
         } else {
             expression
+        })
+    }
+
+    /// The property after `inverse`. The OWL API writes it in parentheses.
+    fn inverse_operand(&mut self) -> Result<Token<'a>, ParseError> {
+        let property = self.take()?;
+        if !matches!(property.kind, Kind::Open) {
+            return Ok(property);
+        }
+        let property = self.take()?;
+        self.close()?;
+        Ok(property)
+    }
+
+    /// The parenthesis that ends a group.
+    fn close(&mut self) -> Result<(), ParseError> {
+        let close = self.take()?;
+        if matches!(close.kind, Kind::Close) {
+            return Ok(());
+        }
+        Err(ParseError::Syntax {
+            expected: "closing parenthesis",
+            offset: close.offset,
         })
     }
 

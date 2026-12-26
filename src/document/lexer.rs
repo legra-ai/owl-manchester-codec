@@ -149,6 +149,21 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
         Ok(true)
     }
 
+    /// Consume the closing parenthesis of a group.
+    pub async fn close_group(&mut self) -> Result<(), ReadError> {
+        let next = self.skip_blank().await?;
+        let offset = self.source.offset();
+        self.source.places.mark(Mark::Token, offset);
+        if next != Some(b')') {
+            return Err(ReadError::Syntax {
+                expected: "closing parenthesis",
+                offset,
+            });
+        }
+        self.source.consume(1);
+        Ok(())
+    }
+
     /// Whether whitespace or a comment follows directly.
     pub async fn at_blank(&mut self) -> Result<bool, ReadError> {
         let window = self.source.window().await?;
