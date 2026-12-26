@@ -40,6 +40,8 @@ impl Place {
 pub(super) struct Places {
     /// The position of the first byte in the input buffer.
     front: DocumentPosition,
+    /// The position of the last comment, from which the next one is counted.
+    comment: DocumentPosition,
     /// By [`Mark`].
     marks: [Place; 5],
     /// Offsets of the line feeds that left the buffer since the start of the
@@ -61,6 +63,7 @@ impl Places {
         line_feeds.clear();
         Self {
             front: DocumentPosition::START,
+            comment: DocumentPosition::START,
             marks: [Place::START; 5],
             line_feeds,
             operand_end: 0,
@@ -81,6 +84,18 @@ impl Places {
     #[inline]
     pub(super) fn mark(&mut self, mark: Mark, offset: usize) {
         self.marks[mark as usize] = Place { offset, line: None };
+    }
+
+    /// The position of a comment at `offset` in `buffer`, the whole input
+    /// buffer. The bytes before it are counted once for all comments.
+    pub(super) fn comment_position(&mut self, offset: usize, buffer: &[u8]) -> DocumentPosition {
+        if self.comment.byte_offset() < self.front.byte_offset() {
+            self.comment = self.front;
+        }
+        let front = self.front_offset();
+        let from = usize::try_from(self.comment.byte_offset()).unwrap_or(usize::MAX);
+        self.comment = self.comment.after(&buffer[from - front..offset - front]);
+        self.comment
     }
 
     /// Mark the token that ended an operand. It may have left the buffer

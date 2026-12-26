@@ -48,6 +48,13 @@ pub enum ReadError {
         limit: usize,
         offset: usize,
     },
+    /// More than [`ManchesterReader::with_comments`] allows.
+    ///
+    /// [`ManchesterReader::with_comments`]: crate::ManchesterReader::with_comments
+    CommentLimit {
+        limit: usize,
+        offset: usize,
+    },
     /// The event takes more than `limit` bytes once names are expanded.
     EventLimit {
         limit: usize,
@@ -111,6 +118,7 @@ impl ReadError {
             | Self::UnresolvedPropertyRole { offset }
             | Self::AnnotationDepthLimit { offset, .. }
             | Self::AxiomOperandLimit { offset, .. }
+            | Self::CommentLimit { offset, .. }
             | Self::EventLimit { offset, .. } => Some(*offset),
             Self::DataRange { offset, error } | Self::ClassExpression { offset, error } => {
                 Some(offset + error.offset().unwrap_or(0))
@@ -170,6 +178,10 @@ impl fmt::Display for ReadError {
             Self::AxiomOperandLimit { limit, offset } => {
                 write!(f, "construct at byte {offset} exceeds {limit} operands")
             }
+            Self::CommentLimit { limit, offset } => write!(
+                f,
+                "comments that are held exceed {limit} bytes at byte {offset}"
+            ),
             Self::EventLimit { limit, offset } => {
                 write!(f, "event exceeds {limit} bytes at byte {offset}")
             }

@@ -1,6 +1,7 @@
 //! [`Source`]: buffered document bytes that lexemes are read from, with a
 //! bounded spill buffer for a token that crosses a read boundary.
 
+use owl_structural_model::CommentTrack;
 use rdf_structural_model::DocumentPosition;
 use rdf_winnow::Input;
 use tokio::io::AsyncRead;
@@ -33,6 +34,7 @@ pub(super) struct Source<R> {
     limit: usize,
     offset: usize,
     pub(super) places: Places,
+    pub(super) comments: CommentTrack,
 }
 
 impl<R> Source<R> {
@@ -44,6 +46,7 @@ impl<R> Source<R> {
             limit,
             offset: 0,
             places: Places::new(buffers.line_feeds),
+            comments: CommentTrack::default(),
         }
     }
 
@@ -85,6 +88,12 @@ impl<R: AsyncRead + Unpin> Source<R> {
         Ok(self.input.buffer())
     }
 
+    /// Where the comment at the current offset starts.
+    pub(super) fn comment_position(&mut self) -> DocumentPosition {
+        self.places
+            .comment_position(self.offset, self.input.whole())
+    }
+
     pub(super) fn consume(&mut self, length: usize) {
         self.input.consume(length);
         self.offset += length;
@@ -100,6 +109,7 @@ impl<R: AsyncRead + Unpin> Source<R> {
                 .count();
             let next = window.get(blank).copied();
             let empty = window.is_empty();
+            self.comments.space(&self.input.buffer()[..blank]);
             self.consume(blank);
             if next.is_some() || empty {
                 return Ok(next);

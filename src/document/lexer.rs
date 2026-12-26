@@ -2,6 +2,7 @@
 //! document bytes.
 
 use iri_rfc3987::Iri;
+use owl_structural_model::CommentTrack;
 use rdf_structural_model::DocumentPosition;
 use rdf_winnow::owl::{ManchesterPunctuation, OwlName, OwlNumberKind, owl_comment};
 use tokio::io::AsyncRead;
@@ -79,6 +80,14 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
         self.source.position(offset)
     }
 
+    pub const fn comments(&self) -> &CommentTrack {
+        &self.source.comments
+    }
+
+    pub const fn comments_mut(&mut self) -> &mut CommentTrack {
+        &mut self.source.comments
+    }
+
     /// The token read last is the keyword of a clause.
     pub fn start_clause(&mut self) {
         self.source.places.start_clause();
@@ -111,6 +120,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
                 expected: "header token",
                 offset,
             })?;
+        self.source.comments.token();
         Ok(Some(Token { kind, offset }))
     }
 
@@ -132,10 +142,25 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
             }
             let offset = self.source.offset();
             self.source.places.mark(Mark::Comment, offset);
+            let position = self.source.comment_position();
+            let is_kept = self.source.comments.is_capturing();
+            // bounded: a comment is limited like a token.
+            let mut kept = String::new();
             self.source
-                .lex(|input| Lexeme::attempt(owl_comment(input).map(|_| ()), "comment"))
+                .lex(|input| {
+                    let text = Lexeme::attempt(owl_comment(input), "comment")?;
+                    if is_kept {
+                        kept.push_str(text);
+                    }
+                    Ok(())
+                })
                 .await?
                 .map_err(|failure| Self::failure(failure, "comment", offset))?;
+            self.source.comments.comment(&kept, position);
+            if let Some(limit) = self.source.comments.exceeded() {
+                let limit = limit.get();
+                return Err(ReadError::CommentLimit { limit, offset });
+            }
         }
     }
 
@@ -145,6 +170,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
         if self.skip_blank().await? != Some(b',') {
             return Ok(false);
         }
+        self.source.comments.token();
         self.source.consume(1);
         Ok(true)
     }
@@ -160,6 +186,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
                 offset,
             });
         }
+        self.source.comments.token();
         self.source.consume(1);
         Ok(())
     }

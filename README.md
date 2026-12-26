@@ -229,6 +229,51 @@ In memory, reuse saves about 3 % of the time for a document of 0.5 KB and
 it. There, reading a file known to be small with one `tokio::fs::read` and
 parsing it from memory takes over a third less time.
 
+## Comments
+
+Comments are not part of an ontology. `ManchesterReader::comments` tells how
+many the reader has passed and where the first one is, so that a program can
+warn before it writes a document without them.
+
+`ManchesterReader::with_comments` keeps them, and `take_comments` hands over
+each one with its `CommentPlace`: at the top of the document, above an event,
+within it, or beside it at the end of its line. Events have numbers, so a
+comment can go along when a program changes the order of the axioms.
+`Comment::is_detached` tells whether an empty line follows. An event is
+returned as soon as the reader has seen its end, so a comment beside it can
+come with the next event.
+
+```rust
+use std::num::NonZeroUsize;
+
+use owl_manchester_codec::{
+    CommentPlace, DocumentLimits, EventNumber, ManchesterReader, ReadError,
+};
+
+async fn comments() -> Result<(), ReadError> {
+    let document = "Ontology: <urn:o>\n\n# People.\nClass: <urn:Person> # new\n";
+    let size = |bytes| NonZeroUsize::new(bytes).expect("not zero");
+    let limits = DocumentLimits { token_bytes: size(64 << 10), prefixes: 256 };
+    let mut reader =
+        ManchesterReader::new(document.as_bytes(), limits).with_comments(size(1 << 20));
+    let mut places = Vec::new();
+    while reader.next_event().await?.is_some() {
+        for (place, comment) in reader.take_comments() {
+            places.push((place, comment.text().to_owned()));
+        }
+    }
+    let person = EventNumber::new(1);
+    assert_eq!(
+        places,
+        [
+            (CommentPlace::Above(person), " People.".to_owned()),
+            (CommentPlace::Beside(person), " new".to_owned()),
+        ]
+    );
+    Ok(())
+}
+```
+
 ## Untrusted input
 
 The reader can be handed a document from an unknown sender, and the parse
@@ -241,6 +286,7 @@ within these limits:
 | Prefix declarations | none, always given | `DocumentLimits::prefixes` |
 | Bytes of one event | 64 MiB, or four times `token_bytes` if that is more | `with_event_bytes_limit` |
 | Operands of an axiom that holds its whole list, and annotations of one item | 262,144 | `with_axiom_operand_limit` |
+| Bytes of the comments that are kept | none, always given | `with_comments` |
 | Nesting of annotations | 64 | `with_annotation_depth_limit`, on the reader and the writer; at most 256 |
 | Source bytes, IRI bytes and nesting of a class expression or data range | none, always given; nesting at most 256 | `Limits` |
 | Bytes of an expression read by a parse function | 64 MiB, or four times `Limits::iri_bytes` if that is more | fixed |
