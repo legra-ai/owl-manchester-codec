@@ -2,7 +2,7 @@ use std::fmt;
 
 use owl_structural_model::StructuralModelError;
 
-use crate::NameRole;
+use crate::{Limits, NameRole};
 
 /// Parse failures carry source byte offsets where applicable.
 #[derive(Debug)]
@@ -76,7 +76,9 @@ impl fmt::Display for ParseError {
             Self::IriLimit { limit, offset } => {
                 write!(f, "IRI at byte {offset} exceeds {limit} bytes")
             }
-            Self::InvalidDepth => f.write_str("nesting limit must be at most 32"),
+            Self::InvalidDepth => {
+                write!(f, "nesting limit must be at most {}", Limits::MAX_DEPTH)
+            }
             Self::DepthLimit { limit, offset } => write!(
                 f,
                 "expression exceeds nesting limit {limit} at byte {offset}"

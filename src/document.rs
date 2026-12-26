@@ -88,6 +88,7 @@ pub struct ManchesterReader<R> {
     class_expressions: Option<ClassExpressions>,
     blank_scope: Option<Iri<String>>,
     axiom_operand_limit: NonZeroUsize,
+    annotation_depth: usize,
     /// What the event being read may still hold.
     event_budget: EventBudget,
     failed_at: Option<DocumentPosition>,
@@ -96,7 +97,9 @@ pub struct ManchesterReader<R> {
 impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     /// The default input buffer, see [`Self::with_memory_budget`].
     pub const READ_AHEAD_BYTES: usize = MemoryPlan::FIRST_INPUT;
-    pub const DEFAULT_AXIOM_OPERAND_LIMIT: usize = 256;
+    /// The operands allowed by default. Their structure takes no more than
+    /// the default size of an event.
+    pub const DEFAULT_AXIOM_OPERAND_LIMIT: usize = 1 << 18;
 
     pub fn new(source: R, limits: DocumentLimits) -> Self {
         Self::with_buffers(source, limits, ReaderBuffers::new())
@@ -136,9 +139,18 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     /// Limit operands for a whole-list axiom, one annotation tree, or all
     /// annotations on one fact.
     ///
-    /// Clauses that emit an axiom for each item may contain more items.
+    /// Clauses that emit an axiom for each item may contain more items. The
+    /// default is [`Self::DEFAULT_AXIOM_OPERAND_LIMIT`].
     pub fn with_axiom_operand_limit(mut self, limit: NonZeroUsize) -> Self {
         self.axiom_operand_limit = limit;
+        self
+    }
+
+    /// Set how deep annotations on annotations may nest (default: 64). A
+    /// depth above [`Limits::MAX_DEPTH`] is lowered to it.
+    #[must_use]
+    pub const fn with_annotation_depth_limit(mut self, depth: NonZeroUsize) -> Self {
+        self.annotation_depth = Limits::capped(depth);
         self
     }
 

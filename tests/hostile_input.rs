@@ -15,7 +15,10 @@ fn limits() -> DocumentLimits {
 }
 
 async fn read(document: impl AsRef<[u8]>) -> Outcome {
-    same_outcome(document.as_ref(), limits(), |reader| reader).await
+    same_outcome(document.as_ref(), limits(), |reader| {
+        reader.with_axiom_operand_limit(size(256))
+    })
+    .await
 }
 
 async fn error(document: impl AsRef<[u8]>) -> String {

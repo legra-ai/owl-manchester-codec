@@ -12,7 +12,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
         let mut individuals = Vec::new();
         loop {
             individuals.push(self.individual()?);
-            let next = self.take()?;
+            let next = self.take();
             match next.kind {
                 Kind::Comma => {}
                 Kind::CloseEnumeration => {
@@ -30,7 +30,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
     }
 
     pub(crate) fn individual(&mut self) -> Result<Individual, ParseError> {
-        let token = self.take()?;
+        let token = self.take();
         match token.kind {
             Kind::Blank(label) => {
                 let scope = self.blank_scope.ok_or(ParseError::Unsupported {
@@ -59,7 +59,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
     }
 
     pub(crate) fn cardinality(&mut self) -> Result<Cardinality, ParseError> {
-        let token = self.take()?;
+        let token = self.take();
         if let Kind::Number(digits, OwlNumberKind::Integer) = token.kind
             && (digits == "0" || !digits.starts_with(['0', '+', '-']))
         {

@@ -66,7 +66,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
     }
 
     pub(crate) fn require_end(&self, expected: &'static str) -> Result<(), ParseError> {
-        let trailing = self.peek()?;
+        let trailing = self.peek();
         if !matches!(trailing.kind, Kind::End) {
             return Err(ParseError::Syntax {
                 expected,

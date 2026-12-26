@@ -7,7 +7,7 @@ use memory_budget::reader::{MemoryBudget, MemoryBudgetError};
 use tokio::io::AsyncRead;
 
 use super::{DocumentLimits, Lexer, ManchesterReader, Stage, lexer::LexerBuffers};
-use crate::{budget::MemoryPlan, event_budget::EventBudget, prefixes::DocumentPrefixes};
+use crate::{Limits, budget::MemoryPlan, event_budget::EventBudget, prefixes::DocumentPrefixes};
 
 /// The buffers of a finished, failed or abandoned reader, for reading
 /// another document with [`ManchesterReader::with_buffers`].
@@ -61,6 +61,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             stopped: false,
             class_expressions: None,
             blank_scope: None,
+            annotation_depth: Limits::ANNOTATION_DEPTH,
             axiom_operand_limit: NonZeroUsize::new(Self::DEFAULT_AXIOM_OPERAND_LIMIT).unwrap(),
             event_budget: EventBudget::for_names(limits.token_bytes.get()),
             failed_at: None,

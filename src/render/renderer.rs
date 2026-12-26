@@ -4,7 +4,7 @@ use rdf_structural_model::LiteralFacets;
 
 use super::{RenderError, RenderLimits};
 use crate::{
-    MAX_DEPTH,
+    Limits,
     prefixes::{DocumentPrefixes, LOCAL_GRAMMAR},
 };
 
@@ -21,6 +21,8 @@ pub(crate) struct Renderer<'a> {
     pub(super) limits: RenderLimits,
     pub(super) blank_scope: Option<&'a Iri<String>>,
     prefixes: Option<&'a DocumentPrefixes>,
+    /// How deep the annotations on annotations may go.
+    annotation_depth: usize,
 }
 
 impl<'a> Renderer<'a> {
@@ -28,7 +30,7 @@ impl<'a> Renderer<'a> {
         limits: RenderLimits,
         blank_scope: Option<&'a Iri<String>>,
     ) -> Result<Self, RenderError> {
-        if limits.depth > MAX_DEPTH {
+        if limits.depth > Limits::MAX_DEPTH {
             return Err(RenderError::InvalidDepth);
         }
         Ok(Self {
@@ -36,6 +38,7 @@ impl<'a> Renderer<'a> {
             limits,
             blank_scope,
             prefixes: None,
+            annotation_depth: Limits::ANNOTATION_DEPTH,
         })
     }
 
@@ -44,6 +47,17 @@ impl<'a> Renderer<'a> {
     pub(crate) fn with_prefixes(mut self, prefixes: &'a DocumentPrefixes) -> Self {
         self.prefixes = Some(prefixes);
         self
+    }
+
+    /// Set the nesting limit of annotations.
+    #[must_use]
+    pub(crate) const fn with_annotation_depth(mut self, depth: usize) -> Self {
+        self.annotation_depth = depth;
+        self
+    }
+
+    pub(crate) const fn annotation_depth(&self) -> usize {
+        self.annotation_depth
     }
 
     pub(crate) fn into_output(self) -> String {

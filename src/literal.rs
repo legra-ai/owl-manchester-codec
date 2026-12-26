@@ -7,7 +7,7 @@ use crate::{Kind, Name, NameRole, ParseError, Parser};
 
 impl<F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'_, F> {
     pub(crate) fn literal(&mut self) -> Result<OwlLiteral, ParseError> {
-        let token = self.take()?;
+        let token = self.take();
         if let Kind::Quoted(lexical) | Kind::Number(lexical, _) = token.kind {
             self.charge(lexical.len(), token.offset)?;
         }
@@ -26,11 +26,11 @@ impl<F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'_, F> {
     }
 
     fn quoted_literal(&mut self, lexical: &str) -> Result<OwlLiteral, ParseError> {
-        let suffix = self.peek()?;
+        let suffix = self.peek();
         match suffix.kind {
             Kind::DatatypeMarker => {
                 self.cursor = suffix.next;
-                let token = self.take()?;
+                let token = self.take();
                 let datatype = self.datatype(token)?;
                 OwlLiteral::typed(lexical.to_owned(), datatype).map_err(|_| ParseError::Syntax {
                     expected: "datatype without language or direction facets",

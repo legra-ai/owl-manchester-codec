@@ -23,7 +23,10 @@ fn limits() -> DocumentLimits {
 async fn failure_at_mark(marked: &str) -> String {
     let (before, after) = marked.split_once('§').expect("a mark");
     let document = format!("{before}{after}");
-    let seen = same_outcome(document.as_bytes(), limits(), |reader| reader).await;
+    let seen = same_outcome(document.as_bytes(), limits(), |reader| {
+        reader.with_axiom_operand_limit(size(256))
+    })
+    .await;
     let (error, position) = seen
         .failure
         .unwrap_or_else(|| panic!("no error in {marked}"));

@@ -1,13 +1,14 @@
 use std::{fmt, num::NonZeroUsize};
 
-use crate::MAX_DEPTH;
+use crate::Limits;
 
 /// Bounds for one rendered UTF-8 editor field.
 #[derive(Clone, Copy, Debug)]
 pub struct RenderLimits {
     pub output_bytes: NonZeroUsize,
     pub iri_bytes: NonZeroUsize,
-    /// Maximum parser nesting in the emitted field. At most 32.
+    /// Maximum parser nesting in the emitted field. At most
+    /// [`Limits::MAX_DEPTH`].
     pub depth: usize,
 }
 
@@ -28,7 +29,7 @@ impl fmt::Display for RenderError {
         match self {
             Self::OutputLimit { limit } => write!(f, "rendered expression exceeds {limit} bytes"),
             Self::IriLimit { limit } => write!(f, "IRI exceeds {limit} bytes"),
-            Self::InvalidDepth => write!(f, "nesting limit must be at most {MAX_DEPTH}"),
+            Self::InvalidDepth => write!(f, "nesting limit must be at most {}", Limits::MAX_DEPTH),
             Self::DepthLimit { limit } => write!(f, "expression exceeds nesting limit {limit}"),
             Self::BlankNodeScope => f.write_str("anonymous individual requires its document scope"),
             Self::BlankNodeLabel => {
