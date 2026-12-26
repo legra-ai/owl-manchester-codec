@@ -3,7 +3,7 @@
 `parse_class_expression` parses one bounded UTF-8 editor field into an
 `owl-structural-model` class expression. This slice supports named classes,
 grouping, Boolean `not`, `and` and `or`, object restrictions on named or
-inverse properties, data restrictions on named properties, and individual
+inverse properties (`inverse p`, or `inverse (p)` as the OWL API writes it), data restrictions on named properties, and individual
 enumerations in braces.
 Object and data properties support `some`, `only`, `min`, `max`, `exactly`
 and `value`. `Self` applies to object properties.
