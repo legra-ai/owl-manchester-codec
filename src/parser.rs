@@ -1,6 +1,7 @@
 //! Bounded recursive-descent parser for one Manchester editor field.
 
 mod class;
+mod head;
 mod lexer;
 mod lexical;
 mod operand;

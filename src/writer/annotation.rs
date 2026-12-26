@@ -2,9 +2,6 @@ use owl_structural_model::{Annotation, AnnotationValue, AxiomAnnotations, Indivi
 
 use crate::{RenderError, render::Renderer};
 
-/// Nesting levels the reader accepts in one annotation tree.
-const ANNOTATION_DEPTH: usize = 64;
-
 impl Renderer<'_> {
     /// Write a leading `Annotations:` list followed by a space, or nothing
     /// for an empty list.
@@ -38,10 +35,9 @@ impl Renderer<'_> {
         if annotations.is_empty() {
             return Ok(());
         }
-        if depth == ANNOTATION_DEPTH {
-            return Err(RenderError::DepthLimit {
-                limit: ANNOTATION_DEPTH,
-            });
+        let limit = self.annotation_depth();
+        if depth == limit {
+            return Err(RenderError::DepthLimit { limit });
         }
         self.push("Annotations: ")?;
         for (index, annotation) in annotations.as_slice().iter().enumerate() {

@@ -90,7 +90,7 @@ fn nesting_is_limited() {
     let error = range(&input).unwrap_err();
     assert!(matches!(error, ParseError::DepthLimit { limit: 32, .. }));
     let over = Limits {
-        depth: 33,
+        depth: Limits::MAX_DEPTH + 1,
         ..limits()
     };
     let error = parse_class_expression("A", over, resolve).unwrap_err();

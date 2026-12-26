@@ -16,23 +16,23 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
     }
 
     /// Take the next token when it is the bare `keyword`.
-    pub(crate) fn word(&mut self, keyword: &str) -> Result<bool, ParseError> {
-        let token = self.peek()?;
+    pub(crate) fn word(&mut self, keyword: &str) -> bool {
+        let token = self.peek();
         if token.kind == Kind::Word(keyword) {
             self.cursor = token.next;
-            Ok(true)
+            true
         } else {
-            Ok(false)
+            false
         }
     }
 
-    pub(crate) fn take(&mut self) -> Result<Token<'a>, ParseError> {
-        let token = self.peek()?;
+    pub(crate) fn take(&mut self) -> Token<'a> {
+        let token = self.peek();
         self.cursor = token.next;
-        Ok(token)
+        token
     }
 
-    pub(crate) fn peek(&self) -> Result<Token<'a>, ParseError> {
-        Ok(self.tokens.get(self.cursor, self.end_offset))
+    pub(crate) fn peek(&self) -> Token<'a> {
+        self.tokens.get(self.cursor, self.end_offset)
     }
 }

@@ -45,13 +45,13 @@ pub(crate) fn parse_data_range_tokens(
 impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
     fn data_range(&mut self, depth: usize) -> Result<DataRange, ParseError> {
         let first = self.data_conjunction(depth)?;
-        if !self.word("or")? {
+        if !self.word("or") {
             return Ok(first);
         }
         let mut operands = vec![first];
         loop {
             operands.push(self.data_conjunction(depth)?);
-            if !self.word("or")? {
+            if !self.word("or") {
                 return DataRange::data_union_of(operands).map_err(ParseError::Structure);
             }
         }
@@ -59,22 +59,22 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
 
     fn data_conjunction(&mut self, depth: usize) -> Result<DataRange, ParseError> {
         let first = self.data_primary(depth)?;
-        if !self.word("and")? {
+        if !self.word("and") {
             return Ok(first);
         }
         let mut operands = vec![first];
         loop {
             operands.push(self.data_primary(depth)?);
-            if !self.word("and")? {
+            if !self.word("and") {
                 return DataRange::data_intersection_of(operands).map_err(ParseError::Structure);
             }
         }
     }
 
     pub(crate) fn data_primary(&mut self, depth: usize) -> Result<DataRange, ParseError> {
-        let start = self.peek()?.offset;
+        let start = self.peek().offset;
         self.charge(0, start)?;
-        if self.word("not")? {
+        if self.word("not") {
             return self
                 .data_atomic(self.descend(depth, start)?)
                 .map(DataRange::data_complement_of);
@@ -83,30 +83,29 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
     }
 
     fn data_atomic(&mut self, depth: usize) -> Result<DataRange, ParseError> {
-        let token = self.take()?;
-        match token.kind {
-            Kind::Open => {
-                let range = self.data_range(self.descend(depth, token.offset)?)?;
-                let close = self.take()?;
-                if !matches!(close.kind, Kind::Close) {
-                    return Err(ParseError::Syntax {
-                        expected: "closing parenthesis",
-                        offset: close.offset,
-                    });
-                }
-                Ok(range)
-            }
-            Kind::OpenEnumeration => self.data_enumeration(),
-            _ => {
-                let datatype = self.datatype(token)?;
-                let next = self.peek()?;
-                if next.kind == Kind::OpenFacet {
-                    self.cursor = next.next;
-                    self.datatype_restriction(datatype)
-                } else {
-                    Ok(DataRange::datatype(datatype))
-                }
-            }
+        let token = self.take();
+        if !matches!(token.kind, Kind::Open) {
+            return self.data_ungrouped(token);
+        }
+        let range = self.data_range(self.descend(depth, token.offset)?);
+        if range.is_ok() {
+            self.close()?;
+        }
+        range
+    }
+
+    /// The range that starts with `first`, which opens no group.
+    fn data_ungrouped(&mut self, first: Token<'a>) -> Result<DataRange, ParseError> {
+        if matches!(first.kind, Kind::OpenEnumeration) {
+            return self.data_enumeration();
+        }
+        let datatype = self.datatype(first)?;
+        let next = self.peek();
+        if next.kind == Kind::OpenFacet {
+            self.cursor = next.next;
+            self.datatype_restriction(datatype)
+        } else {
+            Ok(DataRange::datatype(datatype))
         }
     }
 
@@ -114,7 +113,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
         let mut values = Vec::new();
         loop {
             values.push(self.literal()?);
-            let delimiter = self.take()?;
+            let delimiter = self.take();
             match delimiter.kind {
                 Kind::Comma => {}
                 Kind::CloseEnumeration => {
@@ -136,7 +135,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
             let facet = self.facet()?;
             let value = self.literal()?;
             restrictions.push(FacetRestriction::new(facet, value));
-            let delimiter = self.take()?;
+            let delimiter = self.take();
             match delimiter.kind {
                 Kind::Comma => {}
                 Kind::CloseFacet => {
@@ -154,7 +153,7 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
     }
 
     fn facet(&mut self) -> Result<Iri<String>, ParseError> {
-        let token = self.take()?;
+        let token = self.take();
         let offset = token.offset;
         // The lexer reads `<` and `>` as comparators only inside `[` … `]`;
         // elsewhere `<` introduces a full IRI, including a datatype's.

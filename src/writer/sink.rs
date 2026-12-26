@@ -1,8 +1,10 @@
+use std::num::NonZeroUsize;
+
 use iri_rfc3987::Iri;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use super::{WriteError, event::EventWriter};
-use crate::{DocumentEvent, RenderLimits};
+use crate::{DocumentEvent, Limits, RenderLimits};
 
 /// Streaming writer for [`DocumentEvent`]s into a Tokio sink.
 ///
@@ -50,6 +52,14 @@ impl<W: AsyncWrite + Unpin> ManchesterWriter<W> {
     #[must_use]
     pub fn with_blank_scope(mut self, scope: Iri<String>) -> Self {
         self.events.set_blank_scope(scope);
+        self
+    }
+
+    /// Set how deep annotations on annotations may nest (default: 64). A
+    /// depth above [`Limits::MAX_DEPTH`] is lowered to it.
+    #[must_use]
+    pub const fn with_annotation_depth_limit(mut self, depth: NonZeroUsize) -> Self {
+        self.events.set_annotation_depth(Limits::capped(depth));
         self
     }
 

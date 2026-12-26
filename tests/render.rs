@@ -123,7 +123,7 @@ fn bounds_rendered_bytes_iri_bytes_and_parser_nesting() {
         render_class_expression(&nested, cap, None),
         Err(RenderError::DepthLimit { limit: 1 })
     );
-    cap.depth = 33;
+    cap.depth = Limits::MAX_DEPTH + 1;
     assert_eq!(
         render_class_expression(&nested, cap, None),
         Err(RenderError::InvalidDepth)

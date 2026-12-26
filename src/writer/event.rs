@@ -2,7 +2,7 @@ use iri_rfc3987::Iri;
 use owl_structural_model::{Axiom, OntologyId};
 
 use super::{WriteError, placement::Placement, subject::FrameSubject};
-use crate::{DocumentEvent, RenderLimits, prefixes::DocumentPrefixes, render::Renderer};
+use crate::{DocumentEvent, Limits, RenderLimits, prefixes::DocumentPrefixes, render::Renderer};
 
 /// Document position, mirroring the reader's stages.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -37,6 +37,7 @@ struct OpenFrame {
 /// rendering leaves the state unchanged and returns no text.
 pub(super) struct EventWriter {
     limits: RenderLimits,
+    annotation_depth: usize,
     blank_scope: Option<Iri<String>>,
     prefixes: DocumentPrefixes,
     stage: Stage,
@@ -48,6 +49,7 @@ impl EventWriter {
         Renderer::new(limits, None)?;
         Ok(Self {
             limits,
+            annotation_depth: Limits::ANNOTATION_DEPTH,
             blank_scope: None,
             prefixes: DocumentPrefixes::new(),
             stage: Stage::Prefixes,
@@ -59,6 +61,10 @@ impl EventWriter {
         self.blank_scope = Some(scope);
     }
 
+    pub(super) const fn set_annotation_depth(&mut self, depth: usize) {
+        self.annotation_depth = depth;
+    }
+
     pub(super) fn is_done(&self) -> bool {
         self.stage == Stage::Done
     }
@@ -67,8 +73,9 @@ impl EventWriter {
         if let (DocumentEvent::Prefix { name, namespace }, Stage::Prefixes) = (event, self.stage) {
             return self.prefix(name, namespace);
         }
-        let mut renderer =
-            Renderer::new(self.limits, self.blank_scope.as_ref())?.with_prefixes(&self.prefixes);
+        let mut renderer = Renderer::new(self.limits, self.blank_scope.as_ref())?
+            .with_annotation_depth(self.annotation_depth)
+            .with_prefixes(&self.prefixes);
         let (stage, open) = match (event, self.stage) {
             (DocumentEvent::Ontology(identity), Stage::Prefixes) => {
                 ontology(&mut renderer, identity)?;

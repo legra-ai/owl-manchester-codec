@@ -22,7 +22,6 @@ pub use data_range::parse_data_range;
 pub(crate) use data_range::parse_data_range_tokens;
 pub use document::{DocumentEvent, DocumentLimits, ManchesterReader, ReadError, ReaderBuffers};
 pub use limits::Limits;
-pub(crate) use limits::MAX_DEPTH;
 pub use memory_budget::reader::{MemoryBudget, MemoryBudgetError};
 pub use name::{Name, NameRole};
 pub use parse_error::ParseError;

@@ -68,7 +68,7 @@ also allows anonymous individuals. Pass a caller-owned document scope with
 ontology, frame and fact annotations. Leading `Annotations:` can decorate
 those annotations recursively. Each annotation tree, or entire annotation
 list on one fact, shares the configured axiom operand budget. Nesting has
-a separate limit of 64 levels.
+a separate limit, by default of 64 levels.
 
 The reader streams declaration axioms for each named class,
 datatype, object property, data property, annotation property and individual
@@ -111,7 +111,7 @@ data property roles and may supply a blank-node scope. A top-level comma,
 the next clause or frame keyword, or EOF establishes the operand boundary.
 `DisjointUnionOf:`, `EquivalentClasses:` and `DisjointClasses:` instead
 emit one axiom after reading the entire list. Each list needs at least two
-operands and defaults to a 256-operand budget. Override that budget with
+operands and defaults to a budget of 262,144 operands. Override that budget with
 `with_axiom_operand_limit`. With the property resolver enabled, `HasKey:`
 uses that same budget and emits one axiom for a nonempty property list.
 The resolver separates named data properties from named and inverse object
@@ -216,11 +216,11 @@ within these limits:
 | Bytes of a token, a comment or an expanded IRI in a document | none, always given | `DocumentLimits::token_bytes` |
 | Prefix declarations | none, always given | `DocumentLimits::prefixes` |
 | Bytes of one event | 64 MiB, or four times `token_bytes` if that is more | `with_event_bytes_limit` |
-| Operands of an axiom that holds its whole list, and annotations of one item | 256 | `with_axiom_operand_limit` |
-| Nesting of annotations | 64 | fixed |
-| Source bytes, IRI bytes and nesting of a class expression or data range | none, always given; nesting at most 32 | `Limits` |
+| Operands of an axiom that holds its whole list, and annotations of one item | 262,144 | `with_axiom_operand_limit` |
+| Nesting of annotations | 64 | `with_annotation_depth_limit`, on the reader and the writer; at most 256 |
+| Source bytes, IRI bytes and nesting of a class expression or data range | none, always given; nesting at most 256 | `Limits` |
 | Bytes of an expression read by a parse function | 64 MiB, or four times `Limits::iri_bytes` if that is more | fixed |
-| Bytes, IRI bytes and nesting of rendered text | none, always given; nesting at most 32 | `RenderLimits` |
+| Bytes, IRI bytes and nesting of rendered text | none, always given; nesting at most 256 | `RenderLimits` |
 
 The event and expression limits count what has to be held, not what was sent:
 a prefixed name counts with its namespace, so a few bytes that stand for a

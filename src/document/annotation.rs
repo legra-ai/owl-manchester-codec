@@ -6,8 +6,6 @@ use tokio::io::AsyncRead;
 use super::{DocumentEvent, Kind, ManchesterReader, ReadError, Stage, Token};
 use crate::literal::NumberLiteral;
 
-const ANNOTATION_DEPTH: usize = 64;
-
 pub(super) struct ParsedAnnotation {
     pub(super) property: Iri<String>,
     pub(super) value: AnnotationValue,
@@ -41,13 +39,14 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         nodes: &mut usize,
     ) -> Result<ParsedAnnotation, ReadError> {
         let mut property = self.reserve_annotation_property(nodes).await?;
-        // bounded: ANNOTATION_DEPTH lists, together `axiom_operand_limit`.
+        // bounded: `annotation_depth` lists, together `axiom_operand_limit`.
         let mut frames: Vec<Vec<Annotation>> = Vec::new();
         'item: loop {
             while matches!(&property.kind, Kind::Word(word) if word == "Annotations:") {
-                if frames.len() + 1 == ANNOTATION_DEPTH {
+                let limit = self.annotation_depth;
+                if frames.len() + 1 == limit {
                     return Err(ReadError::AnnotationDepthLimit {
-                        limit: ANNOTATION_DEPTH,
+                        limit,
                         offset: property.offset,
                     });
                 }
