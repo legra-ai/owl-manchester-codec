@@ -8,8 +8,10 @@ mod error;
 mod event;
 mod miscellaneous;
 mod placement;
+mod prefixes;
 mod sink;
 mod subject;
 
 pub use error::WriteError;
+pub(crate) use prefixes::WriterPrefixes;
 pub use sink::ManchesterWriter;

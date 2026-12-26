@@ -193,12 +193,21 @@ impl DocumentPrefixes {
 
     /// Validate a declaration without recording it.
     pub(crate) fn check(&self, name: &str, namespace: &Iri<String>) -> Result<(), PrefixRejection> {
+        Self::check_in(&self.map, name, namespace)
+    }
+
+    /// Check that `name` may be declared for `namespace` in `map`.
+    pub(crate) fn check_in(
+        map: &PrefixMap,
+        name: &str,
+        namespace: &Iri<String>,
+    ) -> Result<(), PrefixRejection> {
         if !(name.is_empty() || AbbreviatedIri::usable_label(name))
             || !StandardPrefix::admits(name, namespace)
         {
             return Err(PrefixRejection::Invalid);
         }
-        if self.map.get(name).is_some() {
+        if map.get(name).is_some() {
             return Err(PrefixRejection::Duplicate);
         }
         Ok(())
@@ -265,14 +274,5 @@ impl DocumentPrefixes {
             .map_err(|_| ExpansionError::InvalidIri {
                 text: format!("{}{}", namespace.as_str(), name.local),
             })
-    }
-
-    /// Write `iri` as a prefixed name when a declared namespace allows it,
-    /// and as `<full IRI>` otherwise.
-    pub(crate) fn write_iri(&self, iri: &Iri<String>, out: &mut String) {
-        self.map
-            .abbreviate(iri, SYNTAX)
-            .write_to(SYNTAX, out)
-            .expect("writing to a String cannot fail");
     }
 }
