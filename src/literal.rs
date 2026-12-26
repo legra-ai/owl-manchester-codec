@@ -14,6 +14,10 @@ impl<F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'_, F> {
         let literal = match token.kind {
             Kind::Quoted(lexical) => self.quoted_literal(lexical)?,
             Kind::Number(lexical, kind) => NumberLiteral::new(lexical, kind).literal(),
+            Kind::Word(word) if let Some(boolean) = BooleanLiteral::of(word) => {
+                self.charge(word.len(), token.offset)?;
+                boolean.literal()
+            }
             _ => {
                 return Err(ParseError::Syntax {
                     expected: "literal",
@@ -48,6 +52,36 @@ impl<F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'_, F> {
             }
             _ => Ok(OwlLiteral::string(lexical.to_owned())),
         }
+    }
+}
+
+/// `true` or `false` without quotes, where a literal can stand.
+///
+/// The W3C grammar has no such literal, so by the grammar this is a name in
+/// the default namespace. But the OWL API writes booleans this way, and the
+/// name would change the ontology without notice.
+#[derive(Clone, Copy)]
+pub(crate) struct BooleanLiteral {
+    lexical: &'static str,
+}
+
+impl BooleanLiteral {
+    pub(crate) fn of(word: &str) -> Option<Self> {
+        let lexical = ["true", "false"].into_iter().find(|it| *it == word)?;
+        Some(Self { lexical })
+    }
+
+    pub(crate) const fn lexical(self) -> &'static str {
+        self.lexical
+    }
+
+    /// The literal with the datatype `xsd:boolean`.
+    pub(crate) fn literal(self) -> OwlLiteral {
+        let iri = Iri::parse(OwlDatatype::Boolean.as_str())
+            .expect("built-in OWL datatype IRI is valid")
+            .into();
+        OwlLiteral::typed(self.lexical.to_owned(), iri)
+            .expect("the boolean datatype has no language facets")
     }
 }
 

@@ -1,3 +1,4 @@
+use iri_rfc3987::Iri;
 use owl_structural_model::{
     Axiom, AxiomAnnotations, BlankNodeId, EntityKind, Individual, ObjectPropertyExpression,
 };
@@ -8,6 +9,7 @@ use super::{
     DocumentEvent, Kind, ManchesterReader, ReadError, Stage, Token,
     annotation::IndividualOrLiteral, operand::AnnotatedClass, unannotated_list_operand,
 };
+use crate::{NameRole, literal::BooleanLiteral};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum IndividualRelation {
@@ -67,9 +69,15 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             self.resolve_iri(token)?
         };
         let token = self.required("fact individual or literal").await?;
-        let value = self
-            .individual_or_literal(token, "anonymous fact individual")
-            .await?;
+        let value = if matches!(&token.kind, Kind::Word(word) if BooleanLiteral::of(word).is_some())
+            && self.takes_individuals(&property)
+        {
+            let target = self.resolve_individual(token, "anonymous fact individual");
+            IndividualOrLiteral::Individual(target?)
+        } else {
+            self.individual_or_literal(token, "anonymous fact individual")
+                .await?
+        };
         let axiom = match value {
             IndividualOrLiteral::Individual(target) => {
                 let property = ObjectPropertyExpression::named(property);
@@ -91,6 +99,15 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             axiom.with_annotations(annotations),
             self.lexer.next().await?,
         ))
+    }
+
+    /// Whether `property` is known to be an object property, so that its
+    /// facts have no literals.
+    fn takes_individuals(&mut self, property: &Iri<String>) -> bool {
+        self.class_expressions.as_mut().is_some_and(|it| {
+            (it.resolve_property)(property, NameRole::ObjectProperty)
+                && !(it.resolve_property)(property, NameRole::DataProperty)
+        })
     }
 
     pub(super) async fn individual_relation(
