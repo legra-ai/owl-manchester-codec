@@ -42,8 +42,8 @@ structural OWL data quantifiers with multiple properties.
 `parse_data_range` and `render_data_range` handle standalone Manchester
 data ranges with named datatypes, grouping, complement, intersection and
 union, plus literal enumerations in braces. Enumerations support quoted,
-typed, language-tagged and numeric literals. The renderer preserves their
-lexical values and writes numeric values as typed literals. The parser expands
+typed, language-tagged, numeric and [boolean](#booleans-without-quotes)
+literals. The renderer preserves their lexical values and writes numeric values as typed literals. The parser expands
 `integer`, `decimal`, `float` and `string` to
 their fixed XSD IRIs and asks the resolver to confirm `NameRole::Datatype`.
 The renderer writes full IRIs. Bracketed datatype restrictions support all
@@ -128,6 +128,30 @@ Lists that emit one axiom, such as `DisjointUnionOf:`, `HasKey:`,
 before their first operand and apply them to the axiom. Nested annotations
 and anonymous individual values follow the ontology annotation rules. Require the final `End` event before accepting a complete
 document.
+
+### Booleans without quotes
+
+The reader and the expression parsers deviate from the W3C grammar in one
+point that changes what a document says. The OWL API writes booleans without
+quotes:
+
+```text
+Annotations: owl:deprecated true
+```
+
+The grammar has no such literal. By the grammar this is a name in the default
+namespace, for example `<http://example.org/true>`, and the ontology would
+change without notice. So where a literal can stand, `true` and `false` are
+`xsd:boolean` literals: as the value of an annotation or a data property
+fact, after `value` with a data property, in an enumeration of a data range
+and as the value of a facet. Where only a name can stand they stay names.
+That is also so for the fact of a property that the resolver of
+`with_class_expressions` knows as an object property and not as a data
+property.
+
+An individual or annotation value with such a name is read when it is written
+as `:true` or as a full IRI. The writer writes it so, and a boolean with quotes
+and its datatype, so every reader understands both the same way.
 
 ### Memory
 

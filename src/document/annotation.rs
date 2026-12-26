@@ -4,7 +4,7 @@ use rdf_structural_model::LanguageTag;
 use tokio::io::AsyncRead;
 
 use super::{DocumentEvent, Kind, ManchesterReader, ReadError, Stage, Token};
-use crate::literal::NumberLiteral;
+use crate::literal::{BooleanLiteral, NumberLiteral};
 
 pub(super) struct ParsedAnnotation {
     pub(super) property: Iri<String>,
@@ -153,6 +153,10 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         let literal = match token.kind {
             Kind::Quoted(lexical) => self.quoted_literal(lexical).await?,
             Kind::Number(ref lexical, kind) => NumberLiteral::new(lexical, kind).literal(),
+            Kind::Word(ref word) if let Some(boolean) = BooleanLiteral::of(word) => {
+                self.charge(boolean.lexical().len(), offset)?;
+                boolean.literal()
+            }
             _ => {
                 return self
                     .resolve_individual(token, anonymous_keyword)
