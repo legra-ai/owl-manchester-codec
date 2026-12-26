@@ -1,7 +1,7 @@
 use std::num::NonZeroUsize;
 
 use iri_rfc3987::Iri;
-use owl_structural_model::{Annotation, Axiom, EventRole, OntologyId};
+use owl_structural_model::{Annotation, Axiom, OntologyId};
 use rdf_structural_model::DocumentPosition;
 use tokio::io::AsyncRead;
 
@@ -197,13 +197,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         match self.event().await {
             Ok(event) => {
                 self.stopped = false;
-                let role = match event {
-                    DocumentEvent::Prefix { .. } => EventRole::Prefix,
-                    DocumentEvent::End => EventRole::End,
-                    _ => EventRole::Content,
-                };
-                let is_ahead = self.lookahead.is_some();
-                self.lexer.comments_mut().event(role, is_ahead);
+                self.end_event(&event);
                 Ok(Some(event))
             }
             Err(error) => {

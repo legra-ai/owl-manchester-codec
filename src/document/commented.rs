@@ -2,10 +2,10 @@
 
 use std::num::NonZeroUsize;
 
-use owl_structural_model::{Comment, CommentPlace, Occurrences};
+use owl_structural_model::{Comment, CommentPlace, EventRole, Occurrences};
 use tokio::io::AsyncRead;
 
-use super::ManchesterReader;
+use super::{DocumentEvent, ManchesterReader};
 
 impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     /// Keep the comments, for [`Self::take_comments`]. Set this before
@@ -42,5 +42,20 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     /// [`DocumentEvent::End`](crate::DocumentEvent::End), all of them.
     pub const fn comments(&self) -> Occurrences {
         self.lexer.comments().seen()
+    }
+
+    /// Give the comments of `event`, which was just read, their place.
+    #[inline]
+    pub(super) fn end_event(&mut self, event: &DocumentEvent) {
+        if !self.lexer.comments().is_capturing() {
+            return;
+        }
+        let role = match event {
+            DocumentEvent::Prefix { .. } => EventRole::Prefix,
+            DocumentEvent::End => EventRole::End,
+            _ => EventRole::Content,
+        };
+        let is_ahead = self.lookahead.is_some();
+        self.lexer.comments_mut().event(role, is_ahead);
     }
 }

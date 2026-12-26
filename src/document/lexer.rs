@@ -1,6 +1,8 @@
 //! The document lexer: Manchester tokens read by [`rdf_winnow`] from the
 //! document bytes.
 
+use std::num::NonZeroUsize;
+
 use iri_rfc3987::Iri;
 use owl_structural_model::CommentTrack;
 use rdf_structural_model::DocumentPosition;
@@ -106,7 +108,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
     }
 
     pub async fn next(&mut self) -> Result<Option<Token>, ReadError> {
-        if self.skip_blank().await?.is_none() {
+        if self.skip_to_buffered_token().is_none() && self.skip_blank().await?.is_none() {
             return Ok(None);
         }
         let offset = self.source.offset();
@@ -133,6 +135,15 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
         }
     }
 
+    /// Skip whitespace in the buffer. Returns the first byte of a token,
+    /// unread, or `None` where [`Self::skip_blank`] has to go on. A future for
+    /// every token costs more than this check.
+    #[inline]
+    fn skip_to_buffered_token(&mut self) -> Option<u8> {
+        let next = self.source.skip_buffered_whitespace();
+        next.filter(|byte| *byte != b'#')
+    }
+
     /// Skip whitespace and comments. Returns the next byte, unread.
     async fn skip_blank(&mut self) -> Result<Option<u8>, ReadError> {
         loop {
@@ -140,34 +151,48 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
             if next != Some(b'#') {
                 return Ok(next);
             }
-            let offset = self.source.offset();
-            self.source.places.mark(Mark::Comment, offset);
-            let position = self.source.comment_position();
-            let is_kept = self.source.comments.is_capturing();
-            // bounded: a comment is limited like a token.
-            let mut kept = String::new();
-            self.source
-                .lex(|input| {
-                    let text = Lexeme::attempt(owl_comment(input), "comment")?;
-                    if is_kept {
-                        kept.push_str(text);
-                    }
-                    Ok(())
-                })
-                .await?
-                .map_err(|failure| Self::failure(failure, "comment", offset))?;
-            self.source.comments.comment(&kept, position);
-            if let Some(limit) = self.source.comments.exceeded() {
-                let limit = limit.get();
-                return Err(ReadError::CommentLimit { limit, offset });
-            }
+            self.skip_comment().await?;
         }
+    }
+
+    /// Skip the comment that starts here.
+    async fn skip_comment(&mut self) -> Result<(), ReadError> {
+        let offset = self.source.offset();
+        self.source.places.mark(Mark::Comment, offset);
+        let is_kept = self.source.comments.is_capturing();
+        // Only the first position counts when none is kept, and it takes
+        // time to find.
+        let first = self.source.comments.seen().first();
+        let position = first
+            .filter(|_| !is_kept)
+            .unwrap_or_else(|| self.source.comment_position());
+        // bounded: a comment is limited like a token.
+        let mut kept = String::new();
+        self.source
+            .lex(|input| {
+                let text = Lexeme::attempt(owl_comment(input), "comment")?;
+                if is_kept {
+                    kept.push_str(text);
+                }
+                Ok(())
+            })
+            .await?
+            .map_err(|failure| Self::failure(failure, "comment", offset))?;
+        self.source.comments.comment(&kept, position);
+        let exceeded = self.source.comments.exceeded().map(NonZeroUsize::get);
+        exceeded.map_or(Ok(()), |limit| {
+            Err(ReadError::CommentLimit { limit, offset })
+        })
     }
 
     /// Consume a comma after optional whitespace and comments, leaving any
     /// other token unread.
     pub async fn skip_comma(&mut self) -> Result<bool, ReadError> {
-        if self.skip_blank().await? != Some(b',') {
+        let next = match self.skip_to_buffered_token() {
+            None => self.skip_blank().await?,
+            next => next,
+        };
+        if next != Some(b',') {
             return Ok(false);
         }
         self.source.comments.token();
@@ -193,17 +218,13 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
 
     /// Whether whitespace or a comment follows directly.
     pub async fn at_blank(&mut self) -> Result<bool, ReadError> {
-        let window = self.source.window().await?;
-        Ok(matches!(
-            window.first(),
-            Some(b' ' | b'\t' | b'\r' | b'\n' | b'#')
-        ))
+        let next = self.source.peek().await?;
+        Ok(matches!(next, Some(b' ' | b'\t' | b'\r' | b'\n' | b'#')))
     }
 
     /// A `^^` or language tag directly after a literal.
     pub async fn literal_suffix(&mut self) -> Result<Option<Token>, ReadError> {
-        let window = self.source.window().await?;
-        if matches!(window.first(), Some(b'@' | b'^')) {
+        if matches!(self.source.peek().await?, Some(b'@' | b'^')) {
             self.next().await
         } else {
             Ok(None)

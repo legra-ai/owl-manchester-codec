@@ -45,7 +45,10 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
         let mut facets = FacetScope::default();
         let mut has_operand = false;
         let boundary = loop {
-            let next = self.skip_blank().await?;
+            let next = match self.skip_to_buffered_token() {
+                None => self.skip_blank().await?,
+                next => next,
+            };
             let offset = self.source.offset();
             Self::check_span(offset - start, limit, start)?;
             let Some(byte) = next else {

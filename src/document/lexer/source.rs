@@ -80,12 +80,13 @@ impl<R: AsyncRead + Unpin> Source<R> {
         Ok(())
     }
 
-    /// The buffered bytes, reading more when none are buffered; empty at EOF.
-    pub(super) async fn window(&mut self) -> Result<&[u8], ReadError> {
+    /// The next byte, unread, reading more when none is buffered; `None` at
+    /// EOF.
+    pub(super) async fn peek(&mut self) -> Result<Option<u8>, ReadError> {
         if self.input.buffer().is_empty() {
             self.refill().await?;
         }
-        Ok(self.input.buffer())
+        Ok(self.input.buffer().first().copied())
     }
 
     /// Where the comment at the current offset starts.
@@ -102,19 +103,30 @@ impl<R: AsyncRead + Unpin> Source<R> {
     /// Skip whitespace, reading as needed. Returns the next byte, unread.
     pub(super) async fn skip_whitespace(&mut self) -> Result<Option<u8>, ReadError> {
         loop {
-            let window = self.window().await?;
-            let blank = window
-                .iter()
-                .take_while(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
-                .count();
-            let next = window.get(blank).copied();
-            let empty = window.is_empty();
-            self.comments.space(&self.input.buffer()[..blank]);
-            self.consume(blank);
-            if next.is_some() || empty {
-                return Ok(next);
+            if let Some(next) = self.skip_buffered_whitespace() {
+                return Ok(Some(next));
+            }
+            self.refill().await?;
+            if self.input.buffer().is_empty() {
+                return Ok(None);
             }
         }
+    }
+
+    /// Skip whitespace in the buffer. Returns the next byte, unread, if one
+    /// is buffered.
+    #[inline]
+    pub(super) fn skip_buffered_whitespace(&mut self) -> Option<u8> {
+        let buffer = self.input.buffer();
+        let is_blank = |byte: &u8| matches!(byte, b' ' | b'\t' | b'\r' | b'\n');
+        let content = buffer.iter().position(|byte| !is_blank(byte));
+        let blank = content.unwrap_or(buffer.len());
+        if self.comments.is_capturing() {
+            self.comments.space(&buffer[..blank]);
+        }
+        let next = content.map(|at| buffer[at]);
+        self.consume(blank);
+        next
     }
 
     /// Read one token with `read` from the bytes at the current offset.
