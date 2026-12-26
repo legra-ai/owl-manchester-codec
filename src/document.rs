@@ -75,6 +75,9 @@ struct ClassExpressions {
 /// leaves import resolution to the caller. Annotation depth and operand counts
 /// are bounded. Unsupported frame clauses produce typed errors. Dropping
 /// an in-flight call can consume input, so later calls refuse to resume.
+///
+/// One byte order mark at the very start of the source is skipped. It counts
+/// in positions, which are those in the source.
 pub struct ManchesterReader<R> {
     lexer: Lexer<R>,
     limits: DocumentLimits,

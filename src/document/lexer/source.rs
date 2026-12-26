@@ -73,7 +73,8 @@ impl<R: AsyncRead + Unpin> Source<R> {
     /// future for every token costs more than the check.
     async fn refill(&mut self) -> Result<(), ReadError> {
         self.places.pass(self.input.whole());
-        self.input.fill().await.map_err(ReadError::Io)
+        self.offset += self.input.fill().await.map_err(ReadError::Io)?;
+        Ok(())
     }
 
     /// The buffered bytes, reading more when none are buffered; empty at EOF.
