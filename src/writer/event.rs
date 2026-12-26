@@ -1,8 +1,8 @@
 use iri_rfc3987::Iri;
 use owl_structural_model::{Axiom, OntologyId};
 
-use super::{WriteError, placement::Placement, subject::FrameSubject};
-use crate::{DocumentEvent, Limits, RenderLimits, prefixes::DocumentPrefixes, render::Renderer};
+use super::{WriteError, placement::Placement, prefixes::WriterPrefixes, subject::FrameSubject};
+use crate::{DocumentEvent, Limits, RenderLimits, render::Renderer};
 
 /// Document position, mirroring the reader's stages.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -39,7 +39,7 @@ pub(super) struct EventWriter {
     limits: RenderLimits,
     annotation_depth: usize,
     blank_scope: Option<Iri<String>>,
-    prefixes: DocumentPrefixes,
+    prefixes: WriterPrefixes,
     stage: Stage,
     open: Option<OpenFrame>,
 }
@@ -51,7 +51,7 @@ impl EventWriter {
             limits,
             annotation_depth: Limits::ANNOTATION_DEPTH,
             blank_scope: None,
-            prefixes: DocumentPrefixes::new(),
+            prefixes: WriterPrefixes::new(),
             stage: Stage::Prefixes,
             open: None,
         })
@@ -75,7 +75,7 @@ impl EventWriter {
         }
         let mut renderer = Renderer::new(self.limits, self.blank_scope.as_ref())?
             .with_annotation_depth(self.annotation_depth)
-            .with_prefixes(&self.prefixes);
+            .with_prefixes(&mut self.prefixes);
         let (stage, open) = match (event, self.stage) {
             (DocumentEvent::Ontology(identity), Stage::Prefixes) => {
                 ontology(&mut renderer, identity)?;
@@ -99,7 +99,10 @@ impl EventWriter {
             (
                 DocumentEvent::Axiom(axiom),
                 Stage::Imports | Stage::OntologyAnnotations | Stage::Body,
-            ) => (Stage::Body, self.axiom(&mut renderer, axiom)?),
+            ) => (
+                Stage::Body,
+                Self::axiom(self.open.as_ref(), &mut renderer, axiom)?,
+            ),
             (DocumentEvent::End, Stage::Imports | Stage::OntologyAnnotations | Stage::Body) => {
                 (Stage::Done, None)
             }
@@ -139,11 +142,10 @@ impl EventWriter {
 
     /// Render one axiom and return the frame left open after it.
     fn axiom(
-        &self,
+        open: Option<&OpenFrame>,
         renderer: &mut Renderer<'_>,
         axiom: &Axiom,
     ) -> Result<Option<OpenFrame>, WriteError> {
-        let open = self.open.as_ref();
         match Placement::of(axiom, open.map(|frame| &frame.subject))? {
             Placement::Declaration(entity) => {
                 let subject = FrameSubject::Named(entity.clone());
