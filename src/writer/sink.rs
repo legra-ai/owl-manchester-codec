@@ -64,6 +64,22 @@ impl<W: AsyncWrite + Unpin> ManchesterWriter<W> {
         self
     }
 
+    /// Open a clause, or another axiom or annotation, that is longer than
+    /// `characters` over several lines, each step indented by four spaces.
+    /// Without this, each is one line.
+    ///
+    /// The indentation counts, and a comment beside the axiom does not. Some
+    /// things are never divided, such as a literal, so a line can still be
+    /// longer. The README has the rules. The spaces count for
+    /// [`RenderLimits::output_bytes`]. The text on one line, the opened one
+    /// and the places of its operands are held together, so an event can take
+    /// several times that limit.
+    #[must_use]
+    pub fn with_line_width(mut self, characters: NonZeroUsize) -> Self {
+        self.events.set_line_width(characters.get());
+        self
+    }
+
     /// Write one event.
     ///
     /// Dropping the future once it was polled and before it is ready stops

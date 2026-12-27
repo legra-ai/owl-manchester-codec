@@ -6,7 +6,7 @@ use owl_structural_model::{
 
 use crate::{
     RenderError,
-    render::{Context, Renderer},
+    render::{Context, Group, Renderer},
 };
 
 /// One frame clause: its keyword and a single operand.
@@ -96,8 +96,10 @@ impl Clause<'_> {
         renderer.push("    ")?;
         renderer.push(self.keyword())?;
         renderer.push(" ")?;
+        renderer.start(Group::Body);
         renderer.leading_annotations(annotations)?;
         self.operand(renderer)?;
+        renderer.end();
         renderer.push("\n")
     }
 
@@ -119,7 +121,7 @@ impl Clause<'_> {
             | Self::DisjointObjectProperty(property)
             | Self::InverseOf(property) => renderer.property(property),
             Self::SubPropertyChain(members) => {
-                renderer.separated(members, " o ", Renderer::property)
+                renderer.separated(members, " ", "o ", Renderer::property)
             }
             Self::SubDataProperty(iri)
             | Self::EquivalentDataProperty(iri)
@@ -157,20 +159,28 @@ impl Clause<'_> {
 
 impl Renderer<'_> {
     pub(super) fn class_list(&mut self, classes: &[ClassExpression]) -> Result<(), RenderError> {
-        self.separated(classes, ", ", |renderer, class| {
-            renderer.expression(class, Context::Description, 0)
+        self.separated(classes, ", ", "", |renderer, class| {
+            renderer.start(Group::Hanging);
+            renderer.expression(class, Context::Description, 0)?;
+            renderer.end();
+            Ok(())
         })
     }
 
+    /// Write `items` with a separator, which ends a line, and an operator,
+    /// which starts one, between them.
     pub(super) fn separated<T>(
         &mut self,
         items: &[T],
         separator: &str,
+        operator: &str,
         mut render: impl FnMut(&mut Self, &T) -> Result<(), RenderError>,
     ) -> Result<(), RenderError> {
         for (index, item) in items.iter().enumerate() {
             if index != 0 {
                 self.push(separator)?;
+                self.part();
+                self.push(operator)?;
             }
             render(self, item)?;
         }
@@ -179,10 +189,11 @@ impl Renderer<'_> {
 
     /// Keys list object properties, then data properties, without commas.
     fn key(&mut self, properties: &KeyProperties) -> Result<(), RenderError> {
-        self.separated(properties.object_properties(), " ", Renderer::property)?;
+        self.separated(properties.object_properties(), " ", "", Renderer::property)?;
         if !properties.object_properties().is_empty() && !properties.data_properties().is_empty() {
             self.push(" ")?;
+            self.part();
         }
-        self.separated(properties.data_properties(), " ", Renderer::iri)
+        self.separated(properties.data_properties(), " ", "", Renderer::iri)
     }
 }
