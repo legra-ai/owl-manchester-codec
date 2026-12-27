@@ -45,7 +45,10 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
         let mut facets = FacetScope::default();
         let mut has_operand = false;
         let boundary = loop {
-            let next = self.skip_blank().await?;
+            let next = match self.skip_to_buffered_token() {
+                None => self.skip_blank().await?,
+                next => next,
+            };
             let offset = self.source.offset();
             Self::check_span(offset - start, limit, start)?;
             let Some(byte) = next else {
@@ -57,6 +60,8 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
                 }
                 break None;
             };
+            // This is a comma, a keyword or a part of the operand.
+            self.source.comments.token();
             if byte == b',' && closers.is_empty() {
                 self.source.consume(1);
                 break Some(Token {

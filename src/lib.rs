@@ -24,6 +24,7 @@ pub use document::{DocumentEvent, DocumentLimits, ManchesterReader, ReadError, R
 pub use limits::Limits;
 pub use memory_budget::reader::{MemoryBudget, MemoryBudgetError};
 pub use name::{Name, NameRole};
+pub use owl_structural_model::{Comment, CommentPlace, EventNumber, Occurrences};
 pub use parse_error::ParseError;
 pub(crate) use parser::{Kind, Parser, Token, frame_keyword, reserved};
 pub use rdf_structural_model::DocumentPosition;

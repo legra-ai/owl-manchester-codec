@@ -13,6 +13,7 @@ mod annotation;
 mod buffers;
 pub use buffers::ReaderBuffers;
 mod clause;
+mod commented;
 use clause::unannotated_list_operand;
 mod error;
 pub use error::ReadError;
@@ -196,6 +197,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         match self.event().await {
             Ok(event) => {
                 self.stopped = false;
+                self.end_event(&event);
                 Ok(Some(event))
             }
             Err(error) => {
