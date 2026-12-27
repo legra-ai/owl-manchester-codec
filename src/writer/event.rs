@@ -62,7 +62,7 @@ impl EventWriter {
             prefixes: WriterPrefixes::new(),
             stage: Stage::Prefixes,
             open: None,
-            space: Space::Any,
+            space: Space::Empty,
         })
     }
 
@@ -90,6 +90,16 @@ impl EventWriter {
             };
         }
         Ok(text)
+    }
+
+    /// Whether an empty line, or nothing, was written last.
+    pub(super) fn is_spaced(&self) -> bool {
+        self.space == Space::Empty
+    }
+
+    /// An empty line was written.
+    pub(super) const fn spaced(&mut self) {
+        self.space = Space::Empty;
     }
 
     pub(super) fn render(
@@ -146,7 +156,10 @@ impl EventWriter {
             (_, space) => space,
         };
         let text = Lines::new(self.limits).event(renderer.into_output(), comments, before)?;
-        self.space = Space::after(&text);
+        // Nothing is written for the end.
+        if !text.is_empty() {
+            self.space = Space::after(&text);
+        }
         self.stage = stage;
         self.open = open;
         Ok(text)

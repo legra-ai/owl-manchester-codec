@@ -7,9 +7,9 @@ use crate::{RenderError, RenderLimits};
 /// What the document has before the next event, as far as empty lines matter.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Space {
-    /// An event, or nothing.
+    /// An event.
     Any,
-    /// An empty line.
+    /// An empty line, or nothing: the document starts here.
     Empty,
     /// Comments of the document, without an empty line after them. A header
     /// needs one, or they would be above it.

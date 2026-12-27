@@ -110,6 +110,23 @@ impl<W: AsyncWrite + Unpin> ManchesterWriter<W> {
         self.deliver(&text).await
     }
 
+    /// Write an empty line, to set apart groups of axioms for example. Nothing
+    /// is written if there is one already, or at the start of the document.
+    ///
+    /// A comment that comes last before it reads back as
+    /// [detached](Comment::is_detached).
+    pub async fn write_empty_line(&mut self) -> Result<(), WriteError> {
+        if self.stopped {
+            return Err(WriteError::Stopped);
+        }
+        if self.events.is_spaced() {
+            return Ok(());
+        }
+        self.deliver("\n").await?;
+        self.events.spaced();
+        Ok(())
+    }
+
     async fn deliver(&mut self, text: &str) -> Result<(), WriteError> {
         self.stopped = true;
         self.sink.write_all(text.as_bytes()).await?;

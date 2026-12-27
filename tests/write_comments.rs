@@ -271,3 +271,33 @@ async fn a_refused_event_leaves_no_comment() {
     let text = String::from_utf8(writer.finish().unwrap()).unwrap();
     assert_eq!(text, "#1234567\nOntology:\n\nClass: <urn:A>\n");
 }
+
+#[tokio::test]
+async fn an_empty_line_is_written_once() {
+    let document =
+        Document::read("Ontology: Class: <urn:A> SubClassOf: <urn:B> Class: <urn:B>").await;
+    let mut writer = writer(1 << 10);
+    // The document starts here.
+    writer.write_empty_line().await.unwrap();
+    writer.write_comments(&[comment("a", false)]).await.unwrap();
+    writer.write_empty_line().await.unwrap();
+    let detached = [comment("b", true)];
+    for event in &document.events {
+        let comments = EventComments {
+            above: &[],
+            beside: &detached[..usize::from(matches!(event, DocumentEvent::Ontology(_)))],
+        };
+        writer.write_commented(event, comments).await.unwrap();
+        writer.write_empty_line().await.unwrap();
+        writer.write_empty_line().await.unwrap();
+    }
+    writer.write_comments(&detached).await.unwrap();
+    writer.write_empty_line().await.unwrap();
+    let text = String::from_utf8(writer.finish().unwrap()).unwrap();
+    assert_eq!(
+        text,
+        "#a\n\nOntology: #b\n\nClass: <urn:A>\n\n    SubClassOf: <urn:B>\n\nClass: <urn:B>\n\n#b\n\n"
+    );
+    let again = Document::read(&text).await;
+    assert_eq!(again.events, document.events);
+}

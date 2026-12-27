@@ -285,6 +285,10 @@ many comments, and only one of a single line has room beside an event. The
 others go above it. The syntax does not mark the end of an ontology, so a reader
 takes the comments after `End` as those above it.
 
+`write_empty_line` sets apart groups of axioms. It writes nothing where an empty
+line is already, so a program can ask for one before every group.
+There always is one before a frame.
+
 ## Untrusted input
 
 The reader can be handed a document from an unknown sender, and the parse
