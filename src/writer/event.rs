@@ -1,7 +1,13 @@
 use iri_rfc3987::Iri;
-use owl_structural_model::{Axiom, OntologyId};
+use owl_structural_model::{Axiom, Comment, EventComments, OntologyId};
 
-use super::{WriteError, placement::Placement, prefixes::WriterPrefixes, subject::FrameSubject};
+use super::{
+    WriteError,
+    comments::{Lines, Space},
+    placement::Placement,
+    prefixes::WriterPrefixes,
+    subject::FrameSubject,
+};
 use crate::{DocumentEvent, Limits, RenderLimits, render::Renderer};
 
 /// Document position, mirroring the reader's stages.
@@ -42,6 +48,8 @@ pub(super) struct EventWriter {
     prefixes: WriterPrefixes,
     stage: Stage,
     open: Option<OpenFrame>,
+    /// What was written last.
+    space: Space,
 }
 
 impl EventWriter {
@@ -54,6 +62,7 @@ impl EventWriter {
             prefixes: WriterPrefixes::new(),
             stage: Stage::Prefixes,
             open: None,
+            space: Space::Empty,
         })
     }
 
@@ -69,9 +78,37 @@ impl EventWriter {
         self.stage == Stage::Done
     }
 
-    pub(super) fn render(&mut self, event: &DocumentEvent) -> Result<String, WriteError> {
+    /// Render comments that belong to no event.
+    pub(super) fn comments(&mut self, comments: &[Comment]) -> Result<String, WriteError> {
+        let mut lines = Lines::new(self.limits);
+        lines.comments(comments, "")?;
+        let text = lines.into_text();
+        if !text.is_empty() {
+            self.space = match Space::after(&text) {
+                Space::Any => Space::Missing,
+                space => space,
+            };
+        }
+        Ok(text)
+    }
+
+    /// Whether an empty line, or nothing, was written last.
+    pub(super) fn is_spaced(&self) -> bool {
+        self.space == Space::Empty
+    }
+
+    /// An empty line was written.
+    pub(super) const fn spaced(&mut self) {
+        self.space = Space::Empty;
+    }
+
+    pub(super) fn render(
+        &mut self,
+        event: &DocumentEvent,
+        comments: EventComments<'_>,
+    ) -> Result<String, WriteError> {
         if let (DocumentEvent::Prefix { name, namespace }, Stage::Prefixes) = (event, self.stage) {
-            return self.prefix(name, namespace);
+            return self.prefix(name, namespace, comments);
         }
         let mut renderer = Renderer::new(self.limits, self.blank_scope.as_ref())?
             .with_annotation_depth(self.annotation_depth)
@@ -113,14 +150,29 @@ impl EventWriter {
                 });
             }
         };
+        let before = match (event, self.space) {
+            (DocumentEvent::Ontology(_), space) => space,
+            (_, Space::Missing) => Space::Any,
+            (_, space) => space,
+        };
+        let text = Lines::new(self.limits).event(renderer.into_output(), comments, before)?;
+        // Nothing is written for the end.
+        if !text.is_empty() {
+            self.space = Space::after(&text);
+        }
         self.stage = stage;
         self.open = open;
-        Ok(renderer.into_output())
+        Ok(text)
     }
 
     /// Render a prefix declaration with its full namespace IRI and record
     /// it for the prefixed names of later events.
-    fn prefix(&mut self, name: &str, namespace: &Iri<String>) -> Result<String, WriteError> {
+    fn prefix(
+        &mut self,
+        name: &str,
+        namespace: &Iri<String>,
+        comments: EventComments<'_>,
+    ) -> Result<String, WriteError> {
         let rejected = || WriteError::PrefixDeclaration {
             name: name.to_owned(),
         };
@@ -133,10 +185,11 @@ impl EventWriter {
         renderer.push(": ")?;
         renderer.iri(namespace)?;
         renderer.push("\n")?;
-        let text = renderer.into_output();
+        let text = Lines::new(self.limits).event(renderer.into_output(), comments, Space::Any)?;
         self.prefixes
             .declare(name, namespace.clone())
             .map_err(|_| rejected())?;
+        self.space = Space::after(&text);
         Ok(text)
     }
 
