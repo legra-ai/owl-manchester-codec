@@ -61,6 +61,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
                 break None;
             };
             // This is a comma, a keyword or a part of the operand.
+            self.source.places.start_token(offset);
             self.source.comments.token();
             if byte == b',' && closers.is_empty() {
                 self.source.consume(1);

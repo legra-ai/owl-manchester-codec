@@ -319,7 +319,9 @@ most one token. Time is proportional to the length of the document after
 expansion, also when it arrives a byte at a time.
 
 `ManchesterReader::error_position` returns the byte offset and line at which
-reading failed, whatever the reads of the source were. For a parse function,
+reading failed, whatever the reads of the source were. `event_position` returns
+where the last event starts, for a message about an axiom that could be read:
+at its keyword, or at its item in a clause with several. For a parse function,
 `ParseError::offset` returns the byte, and `DocumentPosition` finds its line.
 
 The futures of `next_event` and `write_event` are `Send` for a source or sink

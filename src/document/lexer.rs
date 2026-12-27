@@ -90,7 +90,24 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
         &mut self.source.comments
     }
 
-    /// The token read last is the keyword of a clause.
+    /// Where the event read last starts.
+    pub fn event_position(&mut self) -> DocumentPosition {
+        self.source.event_position()
+    }
+
+    /// The next token starts an event.
+    pub const fn start_event_at_next(&mut self) {
+        self.source.places.start_event_at_next();
+    }
+
+    /// The last event starts here, at the end of the document.
+    pub fn start_event_at_end(&mut self) {
+        let offset = self.source.offset();
+        self.source.places.mark(Mark::Event, offset);
+    }
+
+    /// The token read last is the keyword of a clause, with which an event
+    /// starts.
     pub fn start_clause(&mut self) {
         self.source.places.start_clause();
     }
@@ -113,6 +130,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
         }
         let offset = self.source.offset();
         self.source.places.mark(Mark::Token, offset);
+        self.source.places.start_token(offset);
         let kind = self
             .source
             .lex(|input| Lexeme::read(input, false).map(Kind::of))
