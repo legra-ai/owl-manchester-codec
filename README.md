@@ -362,7 +362,9 @@ async fn check_upload(upload: impl AsyncRead + Unpin + Send) -> Result<usize, St
 the reader's event stream in order. Between events it keeps only the open frame
 subject and the declared prefixes, so memory does not grow with the ontology.
 `RenderLimits::output_bytes` bounds the text of one event. Prefix declarations
-keep full namespace IRIs; every other IRI is written as a prefixed name of the
+keep full namespace IRIs. The IRIs of the ontology, its version and its imports
+are also written in full, as the OWL API does: `Import: <http://example.org/a>`.
+Every other IRI is written as a prefixed name of the
 longest declared namespace whose remaining local part is a SPARQL 1.0
 `PN_LOCAL`, and as `<full IRI>` otherwise.
 
