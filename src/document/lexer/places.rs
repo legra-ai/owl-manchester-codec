@@ -4,7 +4,7 @@ use std::num::NonZeroU64;
 
 use rdf_structural_model::DocumentPosition;
 
-/// A place that an error found later may be about.
+/// A place that an error found later may be about, or where an event starts.
 #[derive(Clone, Copy)]
 pub(in crate::document) enum Mark {
     /// The token read last.
@@ -17,6 +17,8 @@ pub(in crate::document) enum Mark {
     Item,
     /// The class or data range operand read last.
     Operand,
+    /// The first token of the event read last.
+    Event,
 }
 
 #[derive(Clone, Copy)]
@@ -43,7 +45,12 @@ pub(super) struct Places {
     /// The position of the last comment, from which the next one is counted.
     comment: DocumentPosition,
     /// By [`Mark`].
-    marks: [Place; 5],
+    marks: [Place; 6],
+    /// The position of the last event that was asked for, from which the next
+    /// one is counted.
+    event: DocumentPosition,
+    /// Whether the next token starts an event.
+    event_is_next: bool,
     /// Offsets of the line feeds that left the buffer since the start of the
     /// operand.
     // bounded: one per byte of an operand, at most `operand_end` less its
@@ -64,7 +71,9 @@ impl Places {
         Self {
             front: DocumentPosition::START,
             comment: DocumentPosition::START,
-            marks: [Place::START; 5],
+            marks: [Place::START; 6],
+            event: DocumentPosition::START,
+            event_is_next: false,
             line_feeds,
             operand_end: 0,
         }
@@ -89,13 +98,45 @@ impl Places {
     /// The position of a comment at `offset` in `buffer`, the whole input
     /// buffer. The bytes before it are counted once for all comments.
     pub(super) fn comment_position(&mut self, offset: usize, buffer: &[u8]) -> DocumentPosition {
-        if self.comment.byte_offset() < self.front.byte_offset() {
-            self.comment = self.front;
-        }
-        let front = self.front_offset();
-        let from = usize::try_from(self.comment.byte_offset()).unwrap_or(usize::MAX);
-        self.comment = self.comment.after(&buffer[from - front..offset - front]);
+        self.comment = self.count(self.comment, offset, buffer);
         self.comment
+    }
+
+    /// The position of the event read last, given the whole input buffer. The
+    /// bytes before it are counted once for all events.
+    pub(super) fn event_position(&mut self, buffer: &[u8]) -> DocumentPosition {
+        let Place { offset, line } = self.marks[Mark::Event as usize];
+        self.event = match line {
+            Some(line) => DocumentPosition::new(offset as u64, line),
+            None => self.count(self.event, offset, buffer),
+        };
+        self.event
+    }
+
+    /// The position of `offset`, which is in `buffer`, the whole input buffer,
+    /// counted from an earlier position.
+    fn count(&self, earlier: DocumentPosition, offset: usize, buffer: &[u8]) -> DocumentPosition {
+        let earlier = if earlier.byte_offset() < self.front.byte_offset() {
+            self.front
+        } else {
+            earlier
+        };
+        let front = self.front_offset();
+        let from = usize::try_from(earlier.byte_offset()).unwrap_or(usize::MAX);
+        earlier.after(&buffer[from - front..offset - front])
+    }
+
+    /// The next token starts an event: an item of the clause being read.
+    pub(super) const fn start_event_at_next(&mut self) {
+        self.event_is_next = true;
+    }
+
+    /// A token starts at `offset`, which is in the input buffer.
+    #[inline]
+    pub(super) fn start_token(&mut self, offset: usize) {
+        if std::mem::take(&mut self.event_is_next) {
+            self.mark(Mark::Event, offset);
+        }
     }
 
     /// Mark the token that ended an operand. It may have left the buffer
@@ -105,9 +146,11 @@ impl Places {
         self.marks[Mark::Token as usize] = Place { offset, line };
     }
 
-    /// The token read last is the keyword of a clause.
+    /// The token read last is the keyword of a clause, with which an event
+    /// starts.
     pub(super) fn start_clause(&mut self) {
         self.marks[Mark::Clause as usize] = self.marks[Mark::Token as usize];
+        self.marks[Mark::Event as usize] = self.marks[Mark::Token as usize];
     }
 
     /// The token read last starts an item.

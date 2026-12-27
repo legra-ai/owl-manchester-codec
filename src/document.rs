@@ -93,6 +93,8 @@ pub struct ManchesterReader<R> {
     /// What the event being read may still hold.
     event_budget: EventBudget,
     failed_at: Option<DocumentPosition>,
+    /// Whether an event was returned.
+    has_event: bool,
 }
 
 impl<R: AsyncRead + Unpin> ManchesterReader<R> {
@@ -180,6 +182,19 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         self.failed_at
     }
 
+    /// Where the last event starts that [`Self::next_event`] returned: the
+    /// byte offset and line of its keyword, such as `Class:` or `SubClassOf:`.
+    /// A clause with several items can give an event for each; those after the
+    /// first start at their item, or its annotations. [`DocumentEvent::End`]
+    /// is at the end of the document. Comments above an event come before its
+    /// start.
+    ///
+    /// `None` before the first event, and after reading failed or was
+    /// cancelled. The bytes and lines are counted once for all calls.
+    pub fn event_position(&mut self) -> Option<DocumentPosition> {
+        (self.has_event && !self.stopped).then(|| self.lexer.event_position())
+    }
+
     /// Read the next event; `None` after [`DocumentEvent::End`].
     ///
     /// Dropping the future once it was polled and before it is ready stops
@@ -197,6 +212,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         match self.event().await {
             Ok(event) => {
                 self.stopped = false;
+                self.has_event = true;
                 self.end_event(&event);
                 Ok(Some(event))
             }

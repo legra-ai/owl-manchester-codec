@@ -95,6 +95,11 @@ impl<R: AsyncRead + Unpin> Source<R> {
             .comment_position(self.offset, self.input.whole())
     }
 
+    /// Where the event read last starts.
+    pub(super) fn event_position(&mut self) -> DocumentPosition {
+        self.places.event_position(self.input.whole())
+    }
+
     pub(super) fn consume(&mut self, length: usize) {
         self.input.consume(length);
         self.offset += length;

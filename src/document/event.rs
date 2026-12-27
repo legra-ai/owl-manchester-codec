@@ -11,6 +11,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     pub(super) async fn event(&mut self) -> Result<DocumentEvent, ReadError> {
         loop {
             if let Stage::OntologyAnnotations { next: true } = self.stage {
+                self.lexer.start_event_at_next();
                 return self.ontology_annotation().await;
             }
             if let Stage::Frame {
@@ -19,6 +20,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 ..
             } = &self.stage
             {
+                self.lexer.start_event_at_next();
                 return self.frame_item(*clause, subject.clone()).await;
             }
             let token = match self.lookahead.take() {
@@ -33,6 +35,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             else {
                 if token.is_none() && self.stage != Stage::Prefixes {
                     self.stage = Stage::Done;
+                    self.lexer.start_event_at_end();
                     return Ok(DocumentEvent::End);
                 }
                 return Err(ReadError::Syntax {
