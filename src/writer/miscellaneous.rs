@@ -3,7 +3,10 @@ use owl_structural_model::{
     AxiomAnnotations, ClassExpression, Individual, ObjectPropertyExpression,
 };
 
-use crate::{RenderError, render::Renderer};
+use crate::{
+    RenderError,
+    render::{Group, Renderer},
+};
 
 /// One standalone axiom outside a frame.
 ///
@@ -45,6 +48,7 @@ impl Miscellaneous<'_> {
         renderer.push("\n")?;
         renderer.push(self.keyword())?;
         renderer.push(" ")?;
+        renderer.start(Group::Body);
         renderer.leading_annotations(annotations)?;
         match self {
             Self::EquivalentClasses(classes) | Self::DisjointClasses(classes) => {
@@ -52,16 +56,17 @@ impl Miscellaneous<'_> {
             }
             Self::EquivalentObjectProperties(properties)
             | Self::DisjointObjectProperties(properties) => {
-                renderer.separated(properties, ", ", Renderer::property)?;
+                renderer.separated(properties, ", ", "", Renderer::property)?;
             }
             Self::EquivalentDataProperties(properties)
             | Self::DisjointDataProperties(properties) => {
-                renderer.separated(properties, ", ", Renderer::iri)?;
+                renderer.separated(properties, ", ", "", Renderer::iri)?;
             }
             Self::SameIndividual(individuals) | Self::DifferentIndividuals(individuals) => {
-                renderer.separated(individuals, ", ", Renderer::individual)?;
+                renderer.separated(individuals, ", ", "", Renderer::individual)?;
             }
         }
+        renderer.end();
         renderer.push("\n")
     }
 }

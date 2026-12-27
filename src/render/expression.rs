@@ -3,7 +3,7 @@ use owl_structural_model::{
     BuiltInEntity, Cardinality, ClassExpression, DataRange, ObjectPropertyExpression,
 };
 
-use super::{Context, RenderError, Renderer};
+use super::{Context, Group, RenderError, Renderer};
 use crate::data_range::facet_spelling;
 
 impl<'a> Renderer<'a> {
@@ -23,7 +23,9 @@ impl<'a> Renderer<'a> {
         if precedence < context {
             let inner = self.descend(depth)?;
             self.push("(")?;
+            self.start(Group::Bracket);
             self.range(range, Context::Description, inner)?;
+            self.end();
             return self.push(")");
         }
         match range {
@@ -32,10 +34,10 @@ impl<'a> Renderer<'a> {
             // so it cannot place a datatype of arity two or more.
             NaryDatatype { .. } => Err(RenderError::Unsupported),
             DataIntersectionOf(operands) => {
-                self.boolean(operands, " and ", Context::Primary, depth, Self::range)
+                self.boolean(operands, "and ", Context::Primary, depth, Self::range)
             }
             DataUnionOf(operands) => {
-                self.boolean(operands, " or ", Context::Conjunction, depth, Self::range)
+                self.boolean(operands, "or ", Context::Conjunction, depth, Self::range)
             }
             DataComplementOf(operand) => {
                 self.push("not ")?;
@@ -43,12 +45,15 @@ impl<'a> Renderer<'a> {
             }
             DataOneOf(values) => {
                 self.push("{")?;
+                self.start(Group::Bracket);
                 for (index, value) in values.iter().enumerate() {
                     if index != 0 {
                         self.push(", ")?;
+                        self.part();
                     }
                     self.literal(value)?;
                 }
+                self.end();
                 self.push("}")
             }
             DatatypeRestriction {
@@ -57,9 +62,11 @@ impl<'a> Renderer<'a> {
             } => {
                 self.iri(datatype)?;
                 self.push("[")?;
+                self.start(Group::Bracket);
                 for (index, restriction) in restrictions.iter().enumerate() {
                     if index != 0 {
                         self.push(", ")?;
+                        self.part();
                     }
                     let spelling =
                         facet_spelling(restriction.facet()).ok_or(RenderError::Unsupported)?;
@@ -68,6 +75,7 @@ impl<'a> Renderer<'a> {
                     self.push(" ")?;
                     self.literal(restriction.value())?;
                 }
+                self.end();
                 self.push("]")
             }
         }
@@ -89,17 +97,19 @@ impl<'a> Renderer<'a> {
         if precedence < context {
             let inner = self.descend(depth)?;
             self.push("(")?;
+            self.start(Group::Bracket);
             self.expression(expression, Context::Description, inner)?;
+            self.end();
             return self.push(")");
         }
         match expression {
             Named(iri) => self.iri(iri),
             ObjectIntersectionOf(operands) => {
-                self.boolean(operands, " and ", Context::Primary, depth, Self::expression)
+                self.boolean(operands, "and ", Context::Primary, depth, Self::expression)
             }
             ObjectUnionOf(operands) => self.boolean(
                 operands,
-                " or ",
+                "or ",
                 Context::Conjunction,
                 depth,
                 Self::expression,
@@ -110,12 +120,15 @@ impl<'a> Renderer<'a> {
             }
             ObjectOneOf(individuals) => {
                 self.push("{")?;
+                self.start(Group::Bracket);
                 for (index, individual) in individuals.iter().enumerate() {
                     if index != 0 {
                         self.push(", ")?;
+                        self.part();
                     }
                     self.individual(individual)?;
                 }
+                self.end();
                 self.push("}")
             }
             ObjectSomeValuesFrom { property, filler } => {
@@ -183,16 +196,26 @@ impl<'a> Renderer<'a> {
     pub(super) fn boolean<T>(
         &mut self,
         operands: &[T],
-        separator: &str,
+        operator: &str,
         context: Context,
         depth: usize,
         render: fn(&mut Self, &T, Context, usize) -> Result<(), RenderError>,
     ) -> Result<(), RenderError> {
+        // Without brackets, only `and` can be within this, which is `or` then.
+        let has_groups = context == Context::Conjunction;
         for (index, operand) in operands.iter().enumerate() {
             if index != 0 {
-                self.push(separator)?;
+                self.push(" ")?;
+                self.part();
+                self.push(operator)?;
+            }
+            if has_groups {
+                self.start(Group::Hanging);
             }
             render(self, operand, context, depth)?;
+            if has_groups {
+                self.end();
+            }
         }
         Ok(())
     }

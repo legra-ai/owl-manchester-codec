@@ -8,7 +8,10 @@ use super::{
     prefixes::WriterPrefixes,
     subject::FrameSubject,
 };
-use crate::{DocumentEvent, Limits, RenderLimits, render::Renderer};
+use crate::{
+    DocumentEvent, Limits, RenderLimits,
+    render::{Group, Layout, Renderer},
+};
 
 /// Document position, mirroring the reader's stages.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -50,6 +53,8 @@ pub(super) struct EventWriter {
     open: Option<OpenFrame>,
     /// What was written last.
     space: Space,
+    /// Opens clauses that are too long, if asked for.
+    layout: Option<Layout>,
 }
 
 impl EventWriter {
@@ -63,6 +68,7 @@ impl EventWriter {
             stage: Stage::Prefixes,
             open: None,
             space: Space::Empty,
+            layout: None,
         })
     }
 
@@ -72,6 +78,10 @@ impl EventWriter {
 
     pub(super) const fn set_annotation_depth(&mut self, depth: usize) {
         self.annotation_depth = depth;
+    }
+
+    pub(super) fn set_line_width(&mut self, characters: usize) {
+        self.layout = Some(Layout::new(characters));
     }
 
     pub(super) fn is_done(&self) -> bool {
@@ -112,7 +122,8 @@ impl EventWriter {
         }
         let mut renderer = Renderer::new(self.limits, self.blank_scope.as_ref())?
             .with_annotation_depth(self.annotation_depth)
-            .with_prefixes(&mut self.prefixes);
+            .with_prefixes(&mut self.prefixes)
+            .with_layout(self.layout.as_mut());
         let (stage, open) = match (event, self.stage) {
             (DocumentEvent::Ontology(identity), Stage::Prefixes) => {
                 ontology(&mut renderer, identity)?;
@@ -129,7 +140,9 @@ impl EventWriter {
                 Stage::Imports | Stage::OntologyAnnotations,
             ) => {
                 renderer.push("Annotations: ")?;
+                renderer.start(Group::Body);
                 renderer.annotation(annotation)?;
+                renderer.end();
                 renderer.push("\n")?;
                 (Stage::OntologyAnnotations, None)
             }
@@ -155,7 +168,7 @@ impl EventWriter {
             (_, Space::Missing) => Space::Any,
             (_, space) => space,
         };
-        let text = Lines::new(self.limits).event(renderer.into_output(), comments, before)?;
+        let text = Lines::new(self.limits).event(renderer.into_output()?, comments, before)?;
         // Nothing is written for the end.
         if !text.is_empty() {
             self.space = Space::after(&text);
@@ -185,7 +198,7 @@ impl EventWriter {
         renderer.push(": ")?;
         renderer.iri(namespace)?;
         renderer.push("\n")?;
-        let text = Lines::new(self.limits).event(renderer.into_output(), comments, Space::Any)?;
+        let text = Lines::new(self.limits).event(renderer.into_output()?, comments, Space::Any)?;
         self.prefixes
             .declare(name, namespace.clone())
             .map_err(|_| rejected())?;

@@ -394,6 +394,74 @@ examples, write them and read them back to the same axiom multiset. A
 coverage document does the same for all 37 OWL 2 axiom kinds. See
 [`tests/w3c/SOURCE.md`](tests/w3c/SOURCE.md).
 
+## Long clauses
+
+The writer puts each axiom on one line. `ManchesterWriter::with_line_width` opens
+a clause, a miscellaneous axiom, or an annotation of the ontology, that is longer
+than so many characters. The rules are fixed, and made so that a small change in
+an axiom changes few lines:
+
+1. What fits on one line stays on one line. The limit counts characters, not
+   bytes, and the indentation too. A comment beside the axiom does not count.
+2. Otherwise the keyword ends the line, and each part has a line of its own,
+   indented by four spaces: annotations, the operands of `and` and `or`, the
+   members of a list or chain, facets. `and`, `or` and `o` start a line, a comma
+   ends one.
+3. The same goes for what is in brackets in each part. What comes before the
+   bracket stays with it, and the closing bracket has a line of its own. An `and`
+   within an `or` has no brackets. If it does not fit, it is indented more.
+4. Whether a part fits depends only on its own text and its indentation, not on
+   its neighbours.
+5. Some things stay together, even on a line that is too long: a name, a literal,
+   an inverse property, a facet and its value; the property and value of an
+   annotation or fact; everything up to the bracket. So a clause with nothing to
+   divide stays on the line of its keyword.
+6. A text is never changed. If it has a line break, what it stands in does not
+   fit.
+
+A nested expression with a limit of 120 characters. Another operand adds one
+line, wherever it goes:
+
+```text
+Class: ex:Teapot
+    SubClassOf:
+        ex:Pot
+        and ex:hasPart some (
+            ex:Spout
+            and ex:madeOf some ex:Clay
+            and ex:connectedTo some ex:TeapotBody
+            and ex:hasShape some (ex:Straight or ex:Curved)
+        )
+        and ex:hasPart exactly 1 ex:Lid
+    SubClassOf: ex:hasPart some ex:Handle
+```
+
+Annotations come on lines of their own, here with a limit of 100:
+
+```text
+Class: ex:Teapot
+    SubClassOf:
+        Annotations:
+            skos:note "Agreed with the shop on 3 March.",
+            Annotations: dcterms:creator ex:Shop dcterms:source <https://example.com/shop/rules>
+        ex:Pot
+        and ex:hasPart some ex:Lid
+```
+
+A long text is not divided, so opening the first of these would not help:
+
+```text
+Class: ex:Teapot
+    Annotations: skos:definition "A pot with a spout, a lid and a handle, in which tea is brewed and from which it is poured into cups."@en
+    Annotations:
+        Annotations: dcterms:source <https://example.com/shop/glossary>
+        skos:definition "A pot with a spout, a lid and a handle, in which tea is brewed and from which it is poured into cups."@en
+```
+
+An opened axiom reads back as the same axiom, and writing that again gives the
+same text. The added line breaks and spaces count for
+`RenderLimits::output_bytes`.
+
 ## Benchmarks
 
 `cargo bench --bench comparison` compares the reader and writer with the

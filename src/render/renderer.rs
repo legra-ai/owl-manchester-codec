@@ -2,7 +2,7 @@ use iri_rfc3987::Iri;
 use owl_structural_model::{Individual, ObjectPropertyExpression, OwlDatatype, OwlLiteral};
 use rdf_structural_model::LiteralFacets;
 
-use super::{RenderError, RenderLimits};
+use super::{Group, Layout, RenderError, RenderLimits};
 use crate::{Limits, prefixes::LOCAL_GRAMMAR, writer::WriterPrefixes};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -20,6 +20,8 @@ pub(crate) struct Renderer<'a> {
     prefixes: Option<&'a mut WriterPrefixes>,
     /// How deep the annotations on annotations may go.
     annotation_depth: usize,
+    /// Opens clauses that are too long, if asked for.
+    layout: Option<&'a mut Layout>,
 }
 
 impl<'a> Renderer<'a> {
@@ -36,6 +38,7 @@ impl<'a> Renderer<'a> {
             blank_scope,
             prefixes: None,
             annotation_depth: Limits::ANNOTATION_DEPTH,
+            layout: None,
         })
     }
 
@@ -53,12 +56,46 @@ impl<'a> Renderer<'a> {
         self
     }
 
+    /// Open what is too long for a line.
+    #[must_use]
+    pub(crate) fn with_layout(mut self, layout: Option<&'a mut Layout>) -> Self {
+        self.layout = layout;
+        if let Some(layout) = &mut self.layout {
+            layout.clear();
+        }
+        self
+    }
+
     pub(crate) const fn annotation_depth(&self) -> usize {
         self.annotation_depth
     }
 
-    pub(crate) fn into_output(self) -> String {
-        self.output
+    pub(crate) fn into_output(self) -> Result<String, RenderError> {
+        match self.layout {
+            Some(layout) => layout.apply(self.output, self.limits.output_bytes.get()),
+            None => Ok(self.output),
+        }
+    }
+
+    /// Parts follow that get lines of their own if they do not fit on one.
+    pub(crate) fn start(&mut self, group: Group) {
+        if let Some(layout) = &mut self.layout {
+            layout.start(self.output.len(), group);
+        }
+    }
+
+    /// The next part of the group starts here.
+    pub(crate) fn part(&mut self) {
+        if let Some(layout) = &mut self.layout {
+            layout.part(self.output.len());
+        }
+    }
+
+    /// The group ends here.
+    pub(crate) fn end(&mut self) {
+        if let Some(layout) = &mut self.layout {
+            layout.end(self.output.len());
+        }
     }
 
     pub(crate) fn literal(&mut self, value: &OwlLiteral) -> Result<(), RenderError> {
