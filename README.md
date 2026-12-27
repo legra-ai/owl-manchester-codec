@@ -129,6 +129,40 @@ before their first operand and apply them to the axiom. Nested annotations
 and anonymous individual values follow the ontology annotation rules. Require the final `End` event before accepting a complete
 document.
 
+### Object or data property
+
+`p some x` does not tell whether `p` is an object or a data property, and the
+frame that declares `p` can come later. So `with_class_expressions` takes a
+resolver. For a document that is not known yet,
+`ManchesterReader::declared_properties` finds the properties in a first pass, and
+`with_declared_properties` uses them in the second:
+
+```rust
+use std::num::NonZeroUsize;
+
+use owl_manchester_codec::{DocumentLimits, Limits, ManchesterReader, ReadError};
+use tokio::io::AsyncRead;
+
+/// `first` and `second` give the same document.
+async fn whole_document<R: AsyncRead + Unpin>(
+    first: R,
+    second: R,
+    limits: DocumentLimits,
+    expressions: Limits,
+    held_bytes: NonZeroUsize,
+) -> Result<ManchesterReader<R>, ReadError> {
+    let declared = ManchesterReader::new(first, limits)
+        .declared_properties(held_bytes)
+        .await?;
+    Ok(ManchesterReader::new(second, limits).with_declared_properties(expressions, None, declared))
+}
+```
+
+It holds only the IRIs of the declared properties, up to the limit that you
+give. Properties of imported ontologies are not in the document: add them with
+`DeclarationFacts::declare`. A reader without a resolver refuses such
+expressions with a typed error.
+
 ### Booleans without quotes
 
 The reader and the expression parsers deviate from the W3C grammar in one
@@ -301,6 +335,7 @@ within these limits:
 | Prefix declarations | none, always given | `DocumentLimits::prefixes` |
 | Bytes of one event | 64 MiB, or four times `token_bytes` if that is more | `with_event_bytes_limit` |
 | Operands of an axiom that holds its whole list, and annotations of one item | 262,144 | `with_axiom_operand_limit` |
+| Bytes of the declared properties, in the first pass | none, always given | `declared_properties` |
 | Bytes of the comments that are kept | none, always given | `with_comments` |
 | Nesting of annotations | 64 | `with_annotation_depth_limit`, on the reader and the writer; at most 256 |
 | Source bytes, IRI bytes and nesting of a class expression or data range | none, always given; nesting at most 256 | `Limits` |
