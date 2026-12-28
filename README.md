@@ -160,8 +160,28 @@ async fn whole_document<R: AsyncRead + Unpin>(
 
 It holds only the IRIs of the declared properties, up to the limit that you
 give. Properties of imported ontologies are not in the document: add them with
-`DeclarationFacts::declare`. A reader without a resolver refuses such
-expressions with a typed error.
+`DeclarationFacts::declare`, or let the reader ask for the ones that the document
+uses with `with_declaration_context`. That takes any `DeclarationContext`, such as
+an ontology pool or a store, and waits for its answer:
+
+```rust
+use owl_manchester_codec::{DeclarationContext, DeclarationFacts, Limits, ManchesterReader};
+use tokio::io::AsyncRead;
+
+fn with_imports<R: AsyncRead + Unpin>(
+    reader: ManchesterReader<R>,
+    expressions: Limits,
+    declared: DeclarationFacts,
+    imports: impl DeclarationContext + 'static,
+) -> ManchesterReader<R> {
+    reader
+        .with_declared_properties(expressions, None, declared)
+        .with_declaration_context(imports)
+}
+```
+
+A property that is declared nowhere is an error with its place either way. A
+reader without a resolver refuses such expressions with a typed error.
 
 ### Booleans without quotes
 
@@ -379,6 +399,7 @@ within these limits:
 | Bytes of one event | 64 MiB, or four times `token_bytes` if that is more | `with_event_bytes_limit` |
 | Operands of an axiom that holds its whole list, and annotations of one item | 262,144 | `with_axiom_operand_limit` |
 | Bytes of the declared properties, in the first pass | none, always given | `declared_properties` |
+| Bytes of the answers of a declaration context | 1 MiB, and the properties of one event | fixed |
 | Bytes of the comments that are kept | none, always given | `with_comments` |
 | Nesting of annotations | 64 | `with_annotation_depth_limit`, on the reader and the writer; at most 256 |
 | Source bytes, IRI bytes and nesting of a class expression or data range | none, always given; nesting at most 256 | `Limits` |

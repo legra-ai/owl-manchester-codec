@@ -1,5 +1,7 @@
 use std::{fmt, io};
 
+use owl_structural_model::DeclarationLookupError;
+
 use super::GrammarDeviation;
 use crate::ParseError;
 
@@ -87,6 +89,14 @@ pub enum ReadError {
         limit: usize,
         offset: usize,
     },
+    /// The context of [`ManchesterReader::with_declaration_context`] did not
+    /// answer for the property at `offset`.
+    ///
+    /// [`ManchesterReader::with_declaration_context`]: crate::ManchesterReader::with_declaration_context
+    DeclarationLookup {
+        offset: usize,
+        error: DeclarationLookupError,
+    },
     DataRange {
         offset: usize,
         error: ParseError,
@@ -149,7 +159,8 @@ impl ReadError {
             | Self::AxiomOperandLimit { offset, .. }
             | Self::CommentLimit { offset, .. }
             | Self::EventLimit { offset, .. }
-            | Self::DeclaredPropertiesLimit { offset, .. } => Some(*offset),
+            | Self::DeclaredPropertiesLimit { offset, .. }
+            | Self::DeclarationLookup { offset, .. } => Some(*offset),
             Self::DataRange { offset, error } | Self::ClassExpression { offset, error } => {
                 Some(offset + error.offset().unwrap_or(0))
             }
@@ -204,6 +215,7 @@ impl fmt::Display for ReadError {
             Self::DeclaredPropertiesLimit { limit, .. } => {
                 write!(f, "declared properties exceed {limit} bytes")
             }
+            Self::DeclarationLookup { error, .. } => error.fmt(f),
             Self::DataRange { error, .. } => write!(f, "data range: {}", error.reason()),
             Self::ClassExpression { error, .. } => write!(f, "class operand: {}", error.reason()),
             Self::Stopped => f.write_str("reader stopped after a failed or cancelled event"),
@@ -217,6 +229,7 @@ impl std::error::Error for ReadError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io(error) => error.source(),
+            Self::DeclarationLookup { error, .. } => error.inner().source(),
             Self::ClassExpression { error, .. } | Self::DataRange { error, .. } => error.source(),
             _ => None,
         }

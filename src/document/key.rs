@@ -155,14 +155,11 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
 
     pub(super) async fn key_property(&mut self, token: Token) -> Result<KeyProperty, ReadError> {
         let (iri, inverse, offset) = self.property_iri(token).await?;
-        let resolve = &mut self
-            .class_expressions
-            .as_mut()
-            .expect("key property resolution enabled")
-            .resolve_property;
-
-        let object = resolve(&iri, NameRole::ObjectProperty);
-        let data = !inverse && resolve(&iri, NameRole::DataProperty);
+        if self.asks_outside() {
+            Box::pin(self.ask_for_property(&iri, offset)).await?;
+        }
+        let object = self.has_role(&iri, NameRole::ObjectProperty);
+        let data = !inverse && self.has_role(&iri, NameRole::DataProperty);
         match (object, data) {
             (true, false) => Ok(KeyProperty::Object(if inverse {
                 ObjectPropertyExpression::inverse_of(iri)

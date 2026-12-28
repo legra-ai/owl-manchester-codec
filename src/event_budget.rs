@@ -29,6 +29,15 @@ impl EventBudget {
         Self { limit, used: 0 }
     }
 
+    /// A budget of which `used` bytes were counted before.
+    pub(crate) const fn resumed(limit: usize, used: usize) -> Self {
+        Self { limit, used }
+    }
+
+    pub(crate) const fn limit(&self) -> usize {
+        self.limit
+    }
+
     /// The default for names of at most `name_bytes`: a few of the longest
     /// names always fit.
     pub(crate) fn for_names(name_bytes: usize) -> Self {

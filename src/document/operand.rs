@@ -76,6 +76,9 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             operand,
             limits,
         } = self.capture_expression_operand(frame).await?;
+        if self.asks_outside() {
+            Box::pin(self.ask_for_operand(&operand)).await?;
+        }
         let class = self.parse_class_operand(&operand, limits)?;
         Ok(AnnotatedClass {
             annotations,
@@ -97,10 +100,12 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             .class_expressions
             .as_mut()
             .expect("complex operands enabled");
+        let outside = self.outside.as_deref();
         let mut resolve = |name: Name<'_>, role: NameRole| {
             let iri = resolve_document_name(&self.prefixes, name)?;
             if matches!(role, NameRole::ObjectProperty | NameRole::DataProperty)
                 && !resolve_property(&iri, role)
+                && !outside.is_some_and(|outside| outside.confirms(&iri, role))
             {
                 return None;
             }

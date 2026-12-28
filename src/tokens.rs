@@ -4,6 +4,7 @@
 mod buffer;
 mod kind;
 mod lexeme;
+mod properties;
 mod text;
 
 pub(crate) use buffer::TokenBuffer;

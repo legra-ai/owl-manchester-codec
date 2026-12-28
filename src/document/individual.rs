@@ -62,16 +62,20 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             .leading_axiom_annotations(token, "fact property IRI")
             .await?;
         let negative = matches!(&token.kind, Kind::Word(word) if word == "not");
+        let mut property_offset = token.offset;
         let property = if negative {
             let token = self.required("fact property IRI after not").await?;
+            property_offset = token.offset;
             self.resolve_iri(token)?
         } else {
             self.resolve_iri(token)?
         };
         let token = self.required("fact individual or literal").await?;
-        let value = if matches!(&token.kind, Kind::Word(word) if BooleanLiteral::of(word).is_some())
-            && self.takes_individuals(&property)
-        {
+        let boolean = matches!(&token.kind, Kind::Word(word) if BooleanLiteral::of(word).is_some());
+        if boolean && self.asks_outside() {
+            Box::pin(self.ask_for_property(&property, property_offset)).await?;
+        }
+        let value = if boolean && self.takes_individuals(&property) {
             let target = self.resolve_individual(token, "anonymous fact individual");
             IndividualOrLiteral::Individual(target?)
         } else {
@@ -104,10 +108,9 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     /// Whether `property` is known to be an object property, so that its
     /// facts have no literals.
     fn takes_individuals(&mut self, property: &Iri<String>) -> bool {
-        self.class_expressions.as_mut().is_some_and(|it| {
-            (it.resolve_property)(property, NameRole::ObjectProperty)
-                && !(it.resolve_property)(property, NameRole::DataProperty)
-        })
+        self.class_expressions.is_some()
+            && self.has_role(property, NameRole::ObjectProperty)
+            && !self.has_role(property, NameRole::DataProperty)
     }
 
     pub(super) async fn individual_relation(
