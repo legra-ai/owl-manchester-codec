@@ -32,7 +32,7 @@ pub use owl_structural_model::{
     EventComments, EventNumber, Occurrences,
 };
 pub use parse_error::ParseError;
-pub(crate) use parser::{Kind, Parser, Token, frame_keyword, reserved};
+pub(crate) use parser::{Kind, Parser, Token, frame_keyword, keyword, reserved};
 pub use rdf_structural_model::DocumentPosition;
 pub use render::{
     RenderError, RenderLimits, render_class_expression, render_data_range, render_individual_fact,

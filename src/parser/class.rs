@@ -8,6 +8,25 @@ use super::{Kind, Parser, PrimaryForm, Restriction, Token};
 use crate::{Name, NameRole, ParseError};
 
 impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
+    /// The name that is the whole expression, as in most axioms. Its class
+    /// needs none of the steps for an expression.
+    pub(crate) fn only_name(&self) -> Option<Token<'a>> {
+        if self.tokens.len() != 1 {
+            return None;
+        }
+        let token = self.peek();
+        let starts_more = matches!(token.kind, Kind::Word("not" | "inverse"));
+        (token.kind.is_name() && !starts_more).then_some(token)
+    }
+
+    /// The class `name`, which is the whole expression. Counts and fails like
+    /// [`Self::disjunction`].
+    pub(crate) fn named_class(&mut self, name: Token<'a>) -> Result<ClassExpression, ParseError> {
+        self.charge(0, name.offset)?;
+        self.resolve(name, NameRole::Class)
+            .map(ClassExpression::named)
+    }
+
     // A level of nesting goes through `disjunction`, `conjunction`, `primary`
     // and `atom`. They leave what does not nest to others, so that a level
     // takes little stack.

@@ -1,13 +1,17 @@
 //! [`Word`]: a name token of the document, as the lexer validated it.
 
+use std::borrow::Cow;
 use std::ops::Deref;
 
 use rdf_winnow::owl::PrefixedName;
 
+use crate::keyword;
+
 /// A keyword, simple IRI, prefixed name or blank node label as written.
 /// The lexer checked it, so resolving it only splits at the recorded colon.
 pub(in crate::document) struct Word {
-    text: String,
+    /// Borrowed for a keyword, so that reading one allocates nothing.
+    text: Cow<'static, str>,
     form: WordForm,
 }
 
@@ -24,25 +28,34 @@ pub(in crate::document) enum WordForm {
 impl Word {
     pub(super) fn bare(word: &str) -> Self {
         Self {
-            text: word.to_owned(),
+            text: Cow::Owned(word.to_owned()),
             form: WordForm::Bare,
         }
     }
 
     pub(super) fn prefixed(name: PrefixedName<'_>) -> Self {
+        let form = WordForm::Prefixed(name.prefix().len());
+        if name.is_namespace()
+            && let Some(keyword) = keyword(name.prefix())
+        {
+            return Self {
+                text: Cow::Borrowed(keyword),
+                form,
+            };
+        }
         let mut text = String::with_capacity(name.prefix().len() + 1 + name.local().len());
         text.push_str(name.prefix());
         text.push(':');
         text.push_str(name.local());
         Self {
-            text,
-            form: WordForm::Prefixed(name.prefix().len()),
+            text: Cow::Owned(text),
+            form,
         }
     }
 
     pub(super) fn blank(label: &str) -> Self {
         Self {
-            text: format!("_:{label}"),
+            text: Cow::Owned(format!("_:{label}")),
             form: WordForm::Blank,
         }
     }
@@ -56,7 +69,7 @@ impl Word {
     }
 
     pub(in crate::document) fn into_string(self) -> String {
-        self.text
+        self.text.into_owned()
     }
 }
 

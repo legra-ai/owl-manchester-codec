@@ -3,7 +3,7 @@ use iri_rfc3987::Iri;
 use owl_structural_model::OntologyId;
 use tokio::io::AsyncRead;
 
-use super::keyword::unread_construct;
+use super::keyword::UnreadConstruct;
 use super::lexer::WordForm;
 use super::{DocumentEvent, Kind, ManchesterReader, ReadError, Stage, Token, ontology_body};
 use crate::{
@@ -139,8 +139,8 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     /// crate does not read.
     #[inline]
     pub(super) fn unread_construct(&self, word: &str, offset: usize) -> Option<ReadError> {
-        let keyword = unread_construct(word.strip_suffix(':')?)?;
-        Some(self.unread_keyword(keyword, offset))
+        let construct = UnreadConstruct::of(word.strip_suffix(':')?)?;
+        Some(self.unread_keyword(construct.keyword(), offset))
     }
 
     #[cold]

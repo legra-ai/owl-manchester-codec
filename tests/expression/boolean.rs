@@ -136,3 +136,21 @@ fn standard_prefixes_cannot_be_rebound_by_the_editor() {
         Err(ParseError::ResolutionMismatch { offset: 0 })
     ));
 }
+
+#[test]
+fn a_name_alone_is_read_like_a_name_in_brackets() {
+    for name in ["Person", "Ärztin", "<urn:test:Nurse>"] {
+        let alone = parse_class_expression(name, options(16), resolve);
+        let grouped = parse_class_expression(&format!("({name})"), options(16), resolve);
+        assert_eq!(alone.unwrap(), grouped.unwrap(), "{name}");
+    }
+    for word in ["not", "inverse", "some", "that", "Self", "integer"] {
+        let alone = parse_class_expression(word, options(16), resolve).unwrap_err();
+        let grouped = parse_class_expression(&format!("({word})"), options(16), resolve);
+        assert_eq!(
+            std::mem::discriminant(&alone),
+            std::mem::discriminant(&grouped.unwrap_err()),
+            "{word}: {alone}"
+        );
+    }
+}

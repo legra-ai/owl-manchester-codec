@@ -1,6 +1,7 @@
 //! Reading one class or data-range operand into the lexer's
 //! [`TokenBuffer`](crate::tokens::TokenBuffer), for the expression parser.
 
+use rdf_winnow::Input;
 use rdf_winnow::owl::{ManchesterPunctuation, OwlName};
 use tokio::io::AsyncRead;
 
@@ -101,28 +102,27 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
             }
             let at_top = closers.is_empty();
             let tokens = &mut self.operand;
-            let step = self
-                .source
-                .lex(|input| {
-                    let lexeme = Lexeme::read(input, facets.active())?;
-                    facets.follow(&lexeme);
-                    Ok(match lexeme {
-                        Lexeme::Name(name)
-                            if at_top && Self::is_section_keyword(name, &is_keyword) =>
-                        {
-                            Step::Keyword(match name {
-                                OwlName::Bare(word) => Word::bare(word),
-                                OwlName::Prefixed(name) => Word::prefixed(name),
-                            })
-                        }
-                        lexeme => {
-                            tokens.push(lexeme, offset - start);
-                            Self::step(lexeme)
-                        }
-                    })
+            let mut read = |input: &mut Input<'_>| {
+                let lexeme = Lexeme::read(input, facets.active())?;
+                facets.follow(&lexeme);
+                Ok(match lexeme {
+                    Lexeme::Name(name) if at_top && Self::is_section_keyword(name, &is_keyword) => {
+                        Step::Keyword(match name {
+                            OwlName::Bare(word) => Word::bare(word),
+                            OwlName::Prefixed(name) => Word::prefixed(name),
+                        })
+                    }
+                    lexeme => {
+                        tokens.push(lexeme, offset - start);
+                        Self::step(lexeme)
+                    }
                 })
-                .await?
-                .map_err(|failure| Self::operand_failure(failure, offset, start))?;
+            };
+            let step = match self.source.lex_buffered(&mut read) {
+                None => self.source.lex(read).await?,
+                Some(step) => step?,
+            };
+            let step = step.map_err(|failure| Self::operand_failure(failure, offset, start))?;
             match step {
                 Step::Keyword(word) => {
                     break Some(Token {

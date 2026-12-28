@@ -72,6 +72,9 @@ pub(crate) fn parse_class_tokens(
 ) -> Result<ClassExpression, ParseError> {
     limits.admit(span)?;
     let mut parser = Parser::new(tokens, span, limits, blank_scope, resolve, budget);
+    if let Some(name) = parser.only_name() {
+        return parser.named_class(name);
+    }
     let expression = parser.disjunction(0)?;
     parser.require_end("end of expression")?;
     Ok(expression)

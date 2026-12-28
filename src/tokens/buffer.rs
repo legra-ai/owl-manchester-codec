@@ -112,6 +112,11 @@ impl TokenBuffer {
         });
     }
 
+    /// The number of tokens.
+    pub(crate) const fn len(&self) -> usize {
+        self.records.len()
+    }
+
     /// The token at `index`, or an end token at `end_offset`.
     pub(crate) fn get(&self, index: usize, end_offset: usize) -> Token<'_> {
         let Some(record) = self.records.get(index) else {

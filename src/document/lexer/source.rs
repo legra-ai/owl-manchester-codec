@@ -134,6 +134,61 @@ impl<R: AsyncRead + Unpin> Source<R> {
         next
     }
 
+    /// [`Self::lex`] when the buffer holds the whole token; `None` when it
+    /// may not. A future for every token costs more than this check.
+    #[inline]
+    pub(super) fn lex_buffered<T>(
+        &mut self,
+        read: &mut impl FnMut(&mut Input<'_>) -> Result<T, LexFailure>,
+    ) -> Option<Result<Result<T, LexFailure>, ReadError>> {
+        if self.input.buffer().is_empty() {
+            return None;
+        }
+        self.lex_window(read)
+    }
+
+    /// One byte more than a token may have shows that it has ended. Never
+    /// looking further makes the outcome independent of what is buffered.
+    const fn most_bytes(&self) -> usize {
+        self.limit.saturating_add(1)
+    }
+
+    #[cold]
+    const fn too_long(&self) -> ReadError {
+        ReadError::TokenLimit {
+            limit: self.limit,
+            offset: self.offset,
+        }
+    }
+
+    /// Read a token from the buffer, which is empty only at EOF. `None` when
+    /// the token may go on after it.
+    #[inline]
+    fn lex_window<T>(
+        &mut self,
+        read: &mut impl FnMut(&mut Input<'_>) -> Result<T, LexFailure>,
+    ) -> Option<Result<Result<T, LexFailure>, ReadError>> {
+        let window = self.input.buffer();
+        let window = &window[..window.len().min(self.most_bytes())];
+        let mut input: Input<'_> = Partial::new(window);
+        if window.is_empty() {
+            let _ = input.complete();
+        }
+        match read(&mut input) {
+            Err(LexFailure::Incomplete) if window.len() > self.limit => Some(Err(self.too_long())),
+            Err(LexFailure::Incomplete) if !window.is_empty() => None,
+            Ok(token) => {
+                let used = window.len() - input.eof_offset();
+                if used > self.limit {
+                    return Some(Err(self.too_long()));
+                }
+                self.consume(used);
+                Some(Ok(Ok(token)))
+            }
+            failure => Some(Ok(failure)),
+        }
+    }
+
     /// Read one token with `read` from the bytes at the current offset.
     ///
     /// `read` sees partial input until EOF. When it needs more bytes than the
@@ -144,39 +199,12 @@ impl<R: AsyncRead + Unpin> Source<R> {
         mut read: impl FnMut(&mut Input<'_>) -> Result<T, LexFailure>,
     ) -> Result<Result<T, LexFailure>, ReadError> {
         let start = self.offset;
-        // One byte more than a token may have shows that it has ended. Never
-        // looking further makes the outcome independent of what is buffered.
-        let most = self.limit.saturating_add(1);
+        let most = self.most_bytes();
         if self.input.buffer().is_empty() {
             self.refill().await?;
         }
-        let window = self.input.buffer();
-        let window = &window[..window.len().min(most)];
-        let mut input: Input<'_> = Partial::new(window);
-        if window.is_empty() {
-            let _ = input.complete();
-        }
-        match read(&mut input) {
-            Err(LexFailure::Incomplete) if window.len() > self.limit => {
-                return Err(ReadError::TokenLimit {
-                    limit: self.limit,
-                    offset: start,
-                });
-            }
-            Err(LexFailure::Incomplete) if !window.is_empty() => {}
-            result => {
-                let used = window.len() - input.eof_offset();
-                if result.is_ok() {
-                    if used > self.limit {
-                        return Err(ReadError::TokenLimit {
-                            limit: self.limit,
-                            offset: start,
-                        });
-                    }
-                    self.consume(used);
-                }
-                return Ok(result);
-            }
+        if let Some(result) = self.lex_window(&mut read) {
+            return result;
         }
         self.spill.clear();
         let mut end = EndScan::new();
