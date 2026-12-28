@@ -8,7 +8,7 @@ mod support;
 use std::num::NonZeroUsize;
 
 use owl_manchester_codec::{
-    DocumentEvent, DocumentLimits, Limits, ManchesterReader, ReadError, WriteError,
+    DocumentEvent, DocumentLimits, Limits, ManchesterReader, ReadError, ReadFailure, WriteError,
 };
 use owl_structural_model::OntologyId;
 use support::{DataProperties, iri, writer};
@@ -154,7 +154,10 @@ async fn a_keyword_with_its_colon_is_no_prefix() {
         assert!(
             matches!(
                 reader.next_event().await,
-                Err(ReadError::PrefixDeclaration { offset: 8 })
+                Err(ReadFailure {
+                    error: ReadError::PrefixDeclaration { offset: 8 },
+                    ..
+                })
             ),
             "{name}"
         );

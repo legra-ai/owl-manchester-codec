@@ -1,6 +1,6 @@
 use std::{future::poll_fn, num::NonZeroUsize, task::Poll};
 
-use owl_manchester_codec::{DocumentEvent, ManchesterReader, ReadError};
+use owl_manchester_codec::{DocumentEvent, ManchesterReader, ReadError, ReadFailure};
 use tokio::io::{AsyncWriteExt, duplex};
 
 use super::common::{class_limits, iri, limits, property_role};
@@ -118,10 +118,22 @@ async fn has_key_refuses_invalid_syntax_and_does_not_emit_a_partial_key() {
             Ok(Some(DocumentEvent::Axiom(_)))
         ));
         assert!(
-            matches!(reader.next_event().await, Err(ReadError::Syntax { .. })),
+            matches!(
+                reader.next_event().await,
+                Err(ReadFailure {
+                    error: ReadError::Syntax { .. },
+                    ..
+                })
+            ),
             "{input}"
         );
-        assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+        assert!(matches!(
+            reader.next_event().await,
+            Err(ReadFailure {
+                error: ReadError::Stopped,
+                ..
+            })
+        ));
     }
     let input = b"Ontology: Class: <urn:C> HasKey: <urn:ex:knows> <urn:ex:age>";
     let mut reader = ManchesterReader::new(input.as_slice(), limits(64, 0))
@@ -137,9 +149,18 @@ async fn has_key_refuses_invalid_syntax_and_does_not_emit_a_partial_key() {
     ));
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadError::AxiomOperandLimit { limit: 1, .. })
+        Err(ReadFailure {
+            error: ReadError::AxiomOperandLimit { limit: 1, .. },
+            ..
+        })
     ));
-    assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadFailure {
+            error: ReadError::Stopped,
+            ..
+        })
+    ));
 }
 
 #[tokio::test]
@@ -165,7 +186,10 @@ async fn has_key_resolves_iris_without_guessing_or_accepting_inverse_data_proper
     ));
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadError::AmbiguousPropertyRole { offset: 33 })
+        Err(ReadFailure {
+            error: ReadError::AmbiguousPropertyRole { offset: 33 },
+            ..
+        })
     ));
 
     for input in [
@@ -185,7 +209,10 @@ async fn has_key_resolves_iris_without_guessing_or_accepting_inverse_data_proper
         assert!(
             matches!(
                 reader.next_event().await,
-                Err(ReadError::UnresolvedPropertyRole { .. })
+                Err(ReadFailure {
+                    error: ReadError::UnresolvedPropertyRole { .. },
+                    ..
+                })
             ),
             "{input}"
         );

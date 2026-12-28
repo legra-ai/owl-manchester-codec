@@ -6,7 +6,7 @@ use std::num::NonZeroUsize;
 use iri_rfc3987::Iri;
 use owl_manchester_codec::{
     DocumentEvent, DocumentLimits, Limits, ManchesterReader, ManchesterWriter, Name, NameRole,
-    ReadError, RenderLimits, parse_class_expression, parse_data_range,
+    ReadFailure, RenderLimits, parse_class_expression, parse_data_range,
 };
 use owl_structural_model::Axiom;
 
@@ -34,7 +34,7 @@ fn is_role(iri: &Iri<String>, role: NameRole) -> bool {
     }
 }
 
-async fn collect(mut reader: ManchesterReader<&[u8]>) -> Result<Vec<DocumentEvent>, ReadError> {
+async fn collect(mut reader: ManchesterReader<&[u8]>) -> Result<Vec<DocumentEvent>, ReadFailure> {
     let mut events = Vec::new();
     while let Some(event) = reader.next_event().await? {
         events.push(event);

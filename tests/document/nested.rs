@@ -1,6 +1,6 @@
 use std::{future::poll_fn, num::NonZeroUsize, task::Poll};
 
-use owl_manchester_codec::{DocumentEvent, ManchesterReader, ReadError};
+use owl_manchester_codec::{DocumentEvent, ManchesterReader, ReadError, ReadFailure};
 use tokio::io::{AsyncWriteExt, duplex};
 
 use super::common::{iri, limits};
@@ -105,7 +105,10 @@ async fn nested_fact_annotations_share_one_node_budget() {
         if limit == 2 {
             assert!(matches!(
                 actual,
-                Err(ReadError::AxiomOperandLimit { limit: 2, .. })
+                Err(ReadFailure {
+                    error: ReadError::AxiomOperandLimit { limit: 2, .. },
+                    ..
+                })
             ));
         } else {
             let Some(DocumentEvent::Axiom(axiom)) = actual.unwrap() else {
@@ -147,7 +150,10 @@ async fn annotation_depth_is_bounded_independently_of_node_budget() {
         } else {
             assert!(matches!(
                 actual,
-                Err(ReadError::AnnotationDepthLimit { limit: 64, .. })
+                Err(ReadFailure {
+                    error: ReadError::AnnotationDepthLimit { limit: 64, .. },
+                    ..
+                })
             ));
         }
     }
@@ -167,7 +173,10 @@ async fn exhausted_nested_list_budget_refuses_before_reading_another_item() {
     poll_fn(|cx| {
         assert!(matches!(
             call.as_mut().poll(cx),
-            Poll::Ready(Err(ReadError::AxiomOperandLimit { limit: 2, .. }))
+            Poll::Ready(Err(ReadFailure {
+                error: ReadError::AxiomOperandLimit { limit: 2, .. },
+                ..
+            }))
         ));
         Poll::Ready(())
     })

@@ -6,7 +6,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use outcome::{reader, size};
-use owl_manchester_codec::{DocumentEvent, DocumentLimits, ReadError};
+use owl_manchester_codec::{DocumentEvent, DocumentLimits, ReadFailure};
 
 /// Counts the bytes in use and their maximum.
 struct Peak {
@@ -37,7 +37,7 @@ static HEAP: Peak = Peak {
 };
 
 /// The error, and the most heap the reader took; events are dropped at once.
-async fn peak(document: &str, limits: DocumentLimits, event_bytes: usize) -> (ReadError, usize) {
+async fn peak(document: &str, limits: DocumentLimits, event_bytes: usize) -> (ReadFailure, usize) {
     let before = HEAP.now.load(Relaxed);
     HEAP.most.store(before, Relaxed);
     let mut reader =
@@ -103,7 +103,7 @@ async fn memory_stays_near_the_limits() {
         ),
     ] {
         let (seen, bytes) = peak(&document, limits, EVENT).await;
-        let seen = format!("{seen:?}");
+        let seen = format!("{:?}", seen.error);
         assert!(seen.starts_with(error), "{seen}");
         // Growing lists take up to twice their length, and three times while
         // they move.

@@ -1,6 +1,6 @@
 use std::{future::poll_fn, task::Poll};
 
-use owl_manchester_codec::{DocumentEvent, ManchesterReader, ReadError};
+use owl_manchester_codec::{DocumentEvent, ManchesterReader, ReadError, ReadFailure};
 use owl_structural_model::OntologyId;
 use tokio::io::{AsyncWriteExt, duplex};
 
@@ -72,9 +72,18 @@ async fn accepts_anonymous_and_named_identities_and_reports_frame_boundary() {
     );
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadError::Unsupported { offset: 10, .. })
+        Err(ReadFailure {
+            error: ReadError::Unsupported { offset: 10, .. },
+            ..
+        })
     ));
-    assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadFailure {
+            error: ReadError::Stopped,
+            ..
+        })
+    ));
 }
 
 #[tokio::test]
@@ -102,7 +111,13 @@ async fn refuses_bad_header_syntax_and_prefix_rebinding() {
                 Err(_) => break,
             }
         }
-        assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+        assert!(matches!(
+            reader.next_event().await,
+            Err(ReadFailure {
+                error: ReadError::Stopped,
+                ..
+            })
+        ));
     }
 }
 
@@ -118,26 +133,38 @@ async fn guards_token_prefix_expansion_and_utf8_limits() {
     ));
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadError::PrefixLimit { limit: 1, .. })
+        Err(ReadFailure {
+            error: ReadError::PrefixLimit { limit: 1, .. },
+            ..
+        })
     ));
 
     let mut reader = ManchesterReader::new(b"Ontology: xsd:string".as_slice(), limits(20, 0));
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadError::TokenLimit { limit: 20, .. })
+        Err(ReadFailure {
+            error: ReadError::TokenLimit { limit: 20, .. },
+            ..
+        })
     ));
 
     let mut reader = ManchesterReader::new(b"Ontology: <urn:\xff>".as_slice(), limits(24, 0));
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadError::Utf8 { offset: 10 })
+        Err(ReadFailure {
+            error: ReadError::Utf8 { offset: 10 },
+            ..
+        })
     ));
 
     let mut reader =
         ManchesterReader::new(b"# bad \xff comment\nOntology:".as_slice(), limits(24, 0));
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadError::Utf8 { offset: 0 })
+        Err(ReadFailure {
+            error: ReadError::Utf8 { offset: 0 },
+            ..
+        })
     ));
 }
 
@@ -176,7 +203,13 @@ async fn yields_without_eof_and_cancelled_input_leaves_the_reader_stopped() {
         })
         .await;
     }
-    assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadFailure {
+            error: ReadError::Stopped,
+            ..
+        })
+    ));
 }
 
 #[tokio::test]

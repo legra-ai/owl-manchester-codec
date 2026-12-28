@@ -289,7 +289,7 @@ async fn refuses_annotations_after_the_first_list_operand_or_without_an_operand(
             }
         };
         assert!(
-            matches!(error, ReadError::Syntax { .. }),
+            matches!(error.error, ReadError::Syntax { .. }),
             "{input}: {error}"
         );
     }

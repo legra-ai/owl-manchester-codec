@@ -2,7 +2,7 @@ use std::num::NonZeroUsize;
 
 use iri_rfc3987::Iri;
 use owl_manchester_codec::{
-    DocumentEvent, DocumentLimits, Limits, ManchesterReader, NameRole, ReadError,
+    DocumentEvent, DocumentLimits, Limits, ManchesterReader, NameRole, ReadError, ReadFailure,
 };
 use owl_structural_model::{
     Annotation, AnnotationValue, Axiom, AxiomAnnotations, ObjectPropertyExpression, OwlLiteral,
@@ -94,7 +94,7 @@ async fn streams_annotated_object_and_data_property_lists() {
     assert_eq!(reader.next_event().await.unwrap(), Some(DocumentEvent::End));
 }
 
-async fn first_error(input: &str, resolver: bool, operands: usize) -> ReadError {
+async fn first_error(input: &str, resolver: bool, operands: usize) -> ReadFailure {
     let mut reader = reader(input, resolver, operands);
     loop {
         match reader.next_event().await {
@@ -114,7 +114,7 @@ async fn refuses_unresolved_mixed_short_or_oversized_property_lists() {
     )
     .await;
     assert!(
-        matches!(&unsupported, ReadError::Unsupported { keyword, .. } if keyword == "EquivalentProperties:")
+        matches!(&unsupported.error, ReadError::Unsupported { keyword, .. } if keyword == "EquivalentProperties:")
     );
     for (input, check) in [
         (
@@ -143,7 +143,7 @@ async fn refuses_unresolved_mixed_short_or_oversized_property_lists() {
         ),
     ] {
         let error = first_error(input, true, 8).await;
-        assert!(check(&error), "{input}: {error:?}");
+        assert!(check(&error.error), "{input}: {error:?}");
     }
     let error = first_error(
         "Ontology: DisjointProperties: <urn:o1>, <urn:o2>, <urn:o3>",
@@ -152,7 +152,7 @@ async fn refuses_unresolved_mixed_short_or_oversized_property_lists() {
     )
     .await;
     assert!(matches!(
-        error,
+        error.error,
         ReadError::AxiomOperandLimit { limit: 2, .. }
     ));
 }

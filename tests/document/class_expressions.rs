@@ -1,6 +1,6 @@
 use std::{future::poll_fn, num::NonZeroUsize, task::Poll};
 
-use owl_manchester_codec::{DocumentEvent, ManchesterReader, ReadError};
+use owl_manchester_codec::{DocumentEvent, ManchesterReader, ReadError, ReadFailure};
 use tokio::io::{AsyncWriteExt, duplex};
 
 use super::common::{class_limits, iri, limits, property_role};
@@ -136,9 +136,15 @@ async fn refuses_malformed_complex_operands_and_exposes_the_exact_source_span() 
     ));
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadError::ClassExpression { offset, error: ParseError::UnresolvedProperty { offset: 1 } }) if offset == start
+        Err(ReadFailure { error: ReadError::ClassExpression { offset, error: ParseError::UnresolvedProperty { offset: 1 } }, .. }) if offset == start
     ));
-    assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadFailure {
+            error: ReadError::Stopped,
+            ..
+        })
+    ));
 
     for (bytes, depth, tail) in [
         (12, 8, "not (<urn:A> or <urn:B>)"),
@@ -158,7 +164,13 @@ async fn refuses_malformed_complex_operands_and_exposes_the_exact_source_span() 
             Ok(Some(DocumentEvent::Axiom(_)))
         ));
         assert!(reader.next_event().await.is_err(), "{tail}");
-        assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+        assert!(matches!(
+            reader.next_event().await,
+            Err(ReadFailure {
+                error: ReadError::Stopped,
+                ..
+            })
+        ));
     }
 }
 
@@ -263,10 +275,22 @@ async fn whole_class_lists_check_arity_budget_annotations_and_frame_boundaries()
             ));
         }
         assert!(
-            matches!(reader.next_event().await, Err(ReadError::Syntax { .. })),
+            matches!(
+                reader.next_event().await,
+                Err(ReadFailure {
+                    error: ReadError::Syntax { .. },
+                    ..
+                })
+            ),
             "{input}"
         );
-        assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+        assert!(matches!(
+            reader.next_event().await,
+            Err(ReadFailure {
+                error: ReadError::Stopped,
+                ..
+            })
+        ));
     }
 
     let input = b"Ontology: Class: <urn:C> DisjointUnionOf: <urn:A>, <urn:B>, <urn:D>";
@@ -282,9 +306,18 @@ async fn whole_class_lists_check_arity_budget_annotations_and_frame_boundaries()
     ));
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadError::AxiomOperandLimit { limit: 2, .. })
+        Err(ReadFailure {
+            error: ReadError::AxiomOperandLimit { limit: 2, .. },
+            ..
+        })
     ));
-    assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadFailure {
+            error: ReadError::Stopped,
+            ..
+        })
+    ));
 
     let input = b"Ontology: Class: <urn:C> DisjointClasses: <urn:A>, <urn:B> SubClassOf: <urn:D>";
     let mut reader = ManchesterReader::new(input.as_slice(), limits(64, 0));
@@ -298,6 +331,9 @@ async fn whole_class_lists_check_arity_budget_annotations_and_frame_boundaries()
     ));
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadError::Syntax { .. })
+        Err(ReadFailure {
+            error: ReadError::Syntax { .. },
+            ..
+        })
     ));
 }

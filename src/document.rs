@@ -18,6 +18,8 @@ mod declared;
 use clause::unannotated_list_operand;
 mod error;
 pub use error::ReadError;
+mod failure;
+pub use failure::ReadFailure;
 mod event;
 mod frame;
 use frame::{AnnotationPropertyClause, FrameList, FrameSubject, Stage, WholeClassAxiom};
@@ -93,7 +95,6 @@ pub struct ManchesterReader<R> {
     annotation_depth: usize,
     /// What the event being read may still hold.
     event_budget: EventBudget,
-    failed_at: Option<DocumentPosition>,
     /// Whether an event was returned.
     has_event: bool,
 }
@@ -182,18 +183,6 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         self
     }
 
-    /// The byte offset and line at which reading failed: the place the error
-    /// reports, also inside a class expression or data range.
-    ///
-    /// `None` until reading fails, and also when that says nothing about the
-    /// document: the source failed, a read was cancelled, the reader had
-    /// stopped already, or [`Limits::depth`] is not a valid setting. The
-    /// position does not depend on how the source divides the document into
-    /// reads.
-    pub const fn error_position(&self) -> Option<DocumentPosition> {
-        self.failed_at
-    }
-
     /// Where the last event starts that [`Self::next_event`] returned: the
     /// byte offset and line of its keyword, such as `Class:` or `SubClassOf:`.
     /// A clause with several items can give an event for each; those after the
@@ -212,9 +201,9 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     /// Dropping the future once it was polled and before it is ready stops
     /// the reader, because a part of an event may have been consumed: every
     /// later call returns [`ReadError::Stopped`].
-    pub async fn next_event(&mut self) -> Result<Option<DocumentEvent>, ReadError> {
+    pub async fn next_event(&mut self) -> Result<Option<DocumentEvent>, ReadFailure> {
         if self.stopped {
-            return Err(ReadError::Stopped);
+            return Err(ReadFailure::STOPPED);
         }
         if self.stage == Stage::Done {
             return Ok(None);
@@ -228,10 +217,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 self.end_event(&event);
                 Ok(Some(event))
             }
-            Err(error) => {
-                self.failed_at = error.offset().map(|offset| self.lexer.position(offset));
-                Err(error)
-            }
+            Err(error) => Err(self.failure(error)),
         }
     }
 }

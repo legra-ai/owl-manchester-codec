@@ -1,6 +1,6 @@
 use std::{future::poll_fn, task::Poll};
 
-use owl_manchester_codec::{DocumentEvent, ManchesterReader, ReadError};
+use owl_manchester_codec::{DocumentEvent, ManchesterReader, ReadError, ReadFailure};
 use tokio::io::{AsyncWriteExt, duplex};
 
 use super::common::{iri, limits};
@@ -82,9 +82,15 @@ async fn yields_a_frame_declaration_before_its_following_clause_arrives() {
     }
     writer.write_all(b" HasKey: <urn:key>").await.unwrap();
     assert!(
-        matches!(reader.next_event().await, Err(ReadError::Unsupported { keyword, .. }) if keyword == "HasKey:")
+        matches!(reader.next_event().await, Err(ReadFailure { error: ReadError::Unsupported { keyword, .. }, .. }) if keyword == "HasKey:")
     );
-    assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadFailure {
+            error: ReadError::Stopped,
+            ..
+        })
+    ));
 }
 
 #[tokio::test]
@@ -105,11 +111,20 @@ async fn refuses_missing_frame_names_late_imports_and_anonymous_individuals() {
         loop {
             match reader.next_event().await {
                 Ok(Some(DocumentEvent::Axiom(_))) => {}
-                Err(ReadError::Syntax { .. }) => break,
+                Err(ReadFailure {
+                    error: ReadError::Syntax { .. },
+                    ..
+                }) => break,
                 result => panic!("{input}: unexpected event {result:?}"),
             }
         }
-        assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+        assert!(matches!(
+            reader.next_event().await,
+            Err(ReadFailure {
+                error: ReadError::Stopped,
+                ..
+            })
+        ));
     }
     let mut reader = ManchesterReader::new(b"Ontology: Individual: _:b".as_slice(), limits(64, 0));
     assert!(matches!(
@@ -117,7 +132,7 @@ async fn refuses_missing_frame_names_late_imports_and_anonymous_individuals() {
         Ok(Some(DocumentEvent::Ontology(_)))
     ));
     assert!(
-        matches!(reader.next_event().await, Err(ReadError::Unsupported { keyword, .. }) if keyword == "Individual:")
+        matches!(reader.next_event().await, Err(ReadFailure { error: ReadError::Unsupported { keyword, .. }, .. }) if keyword == "Individual:")
     );
 }
 
@@ -197,9 +212,18 @@ async fn streams_a_named_clause_operand_before_the_next_item_is_sent() {
     writer.shutdown().await.unwrap();
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadError::Syntax { .. })
+        Err(ReadFailure {
+            error: ReadError::Syntax { .. },
+            ..
+        })
     ));
-    assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadFailure {
+            error: ReadError::Stopped,
+            ..
+        })
+    ));
 }
 
 #[tokio::test]
@@ -223,11 +247,20 @@ async fn refuses_complex_or_annotated_operands_without_emitting_a_weaker_axiom()
         assert!(
             matches!(
                 reader.next_event().await,
-                Err(ReadError::Unsupported { .. })
+                Err(ReadFailure {
+                    error: ReadError::Unsupported { .. },
+                    ..
+                })
             ),
             "{input}"
         );
-        assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+        assert!(matches!(
+            reader.next_event().await,
+            Err(ReadFailure {
+                error: ReadError::Stopped,
+                ..
+            })
+        ));
     }
     for input in [
         "Ontology: Class: <urn:C> SubClassOf:",
@@ -239,10 +272,19 @@ async fn refuses_complex_or_annotated_operands_without_emitting_a_weaker_axiom()
         loop {
             match reader.next_event().await {
                 Ok(Some(DocumentEvent::Ontology(_) | DocumentEvent::Axiom(_))) => {}
-                Err(ReadError::Syntax { .. }) => break,
+                Err(ReadFailure {
+                    error: ReadError::Syntax { .. },
+                    ..
+                }) => break,
                 result => panic!("{input}: {result:?}"),
             }
         }
-        assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+        assert!(matches!(
+            reader.next_event().await,
+            Err(ReadFailure {
+                error: ReadError::Stopped,
+                ..
+            })
+        ));
     }
 }

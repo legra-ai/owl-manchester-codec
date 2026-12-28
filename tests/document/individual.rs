@@ -1,6 +1,6 @@
 use std::{future::poll_fn, num::NonZeroUsize, task::Poll};
 
-use owl_manchester_codec::{DocumentEvent, ManchesterReader, ReadError};
+use owl_manchester_codec::{DocumentEvent, ManchesterReader, ReadError, ReadFailure};
 use tokio::io::{AsyncWriteExt, duplex};
 
 use super::common::{class_limits, iri, limits, property_role};
@@ -91,9 +91,18 @@ async fn streams_complex_individual_type_before_the_next_operand_arrives() {
     writer.shutdown().await.unwrap();
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadError::ClassExpression { .. })
+        Err(ReadFailure {
+            error: ReadError::ClassExpression { .. },
+            ..
+        })
     ));
-    assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadFailure {
+            error: ReadError::Stopped,
+            ..
+        })
+    ));
 }
 
 #[tokio::test]
@@ -124,7 +133,10 @@ async fn emits_whole_individual_axioms_and_closes_the_preceding_frame() {
             // complete the miscellaneous axiom.
             assert!(matches!(
                 reader.next_event().await,
-                Err(ReadError::Syntax { .. })
+                Err(ReadFailure {
+                    error: ReadError::Syntax { .. },
+                    ..
+                })
             ));
         } else {
             assert_eq!(
@@ -133,7 +145,13 @@ async fn emits_whole_individual_axioms_and_closes_the_preceding_frame() {
             );
         }
     }
-    assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadFailure {
+            error: ReadError::Stopped,
+            ..
+        })
+    ));
 
     let input = b"Ontology: DifferentIndividuals: <urn:d>, <urn:e>";
     let mut reader = ManchesterReader::new(input.as_slice(), limits(64, 0));
@@ -171,7 +189,10 @@ async fn validates_individual_list_shape_scope_and_budget() {
         }
         assert!(matches!(
             reader.next_event().await,
-            Err(ReadError::Syntax { .. })
+            Err(ReadFailure {
+                error: ReadError::Syntax { .. },
+                ..
+            })
         ));
     }
     let input = b"Ontology: SameIndividual: <urn:a>, <urn:b>, <urn:c>";
@@ -183,9 +204,18 @@ async fn validates_individual_list_shape_scope_and_budget() {
     ));
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadError::AxiomOperandLimit { limit: 2, .. })
+        Err(ReadFailure {
+            error: ReadError::AxiomOperandLimit { limit: 2, .. },
+            ..
+        })
     ));
-    assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadFailure {
+            error: ReadError::Stopped,
+            ..
+        })
+    ));
     for input in ["Ontology: SameIndividual: <urn:a>, _:b"] {
         let mut reader = ManchesterReader::new(input.as_bytes(), limits(64, 0));
         assert!(matches!(
@@ -200,7 +230,10 @@ async fn validates_individual_list_shape_scope_and_budget() {
         }
         assert!(matches!(
             reader.next_event().await,
-            Err(ReadError::Unsupported { .. })
+            Err(ReadFailure {
+                error: ReadError::Unsupported { .. },
+                ..
+            })
         ));
     }
 }
@@ -274,9 +307,18 @@ async fn yields_a_fact_before_the_next_operand_and_stops_on_later_error() {
     writer.shutdown().await.unwrap();
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadError::Syntax { .. })
+        Err(ReadFailure {
+            error: ReadError::Syntax { .. },
+            ..
+        })
     ));
-    assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadFailure {
+            error: ReadError::Stopped,
+            ..
+        })
+    ));
 }
 
 #[tokio::test]
@@ -298,13 +340,22 @@ async fn refuses_unsupported_or_malformed_facts_before_emission() {
         let error = reader.next_event().await.unwrap_err();
         if fact.ends_with("_:b") {
             assert!(
-                matches!(error, ReadError::Unsupported { .. }),
+                matches!(error.error, ReadError::Unsupported { .. }),
                 "{fact}: {error}"
             );
         } else {
-            assert!(matches!(error, ReadError::Syntax { .. }), "{fact}: {error}");
+            assert!(
+                matches!(error.error, ReadError::Syntax { .. }),
+                "{fact}: {error}"
+            );
         }
-        assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+        assert!(matches!(
+            reader.next_event().await,
+            Err(ReadFailure {
+                error: ReadError::Stopped,
+                ..
+            })
+        ));
     }
 }
 
@@ -380,6 +431,9 @@ async fn fact_annotation_limit_stops_before_reading_the_next_annotation() {
     }
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadError::AxiomOperandLimit { limit: 1, .. })
+        Err(ReadFailure {
+            error: ReadError::AxiomOperandLimit { limit: 1, .. },
+            ..
+        })
     ));
 }

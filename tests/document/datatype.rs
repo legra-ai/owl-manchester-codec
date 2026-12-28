@@ -1,4 +1,4 @@
-use owl_manchester_codec::{DocumentEvent, ManchesterReader, ReadError};
+use owl_manchester_codec::{DocumentEvent, ManchesterReader, ReadError, ReadFailure};
 
 use super::common::{class_limits, iri, limits, property_role};
 
@@ -79,8 +79,11 @@ async fn datatype_definition_refuses_multiple_ranges_and_duplicate_clauses() {
     reader.next_event().await.unwrap();
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadError::Syntax {
-            expected: "one data range for the datatype definition",
+        Err(ReadFailure {
+            error: ReadError::Syntax {
+                expected: "one data range for the datatype definition",
+                ..
+            },
             ..
         })
     ));
@@ -92,8 +95,11 @@ async fn datatype_definition_refuses_multiple_ranges_and_duplicate_clauses() {
     }
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadError::Syntax {
-            expected: "at most one EquivalentTo: clause per datatype frame",
+        Err(ReadFailure {
+            error: ReadError::Syntax {
+                expected: "at most one EquivalentTo: clause per datatype frame",
+                ..
+            },
             ..
         })
     ));
@@ -108,7 +114,7 @@ async fn datatype_definition_refuses_unconfigured_complex_operands() {
         reader.next_event().await.unwrap();
         assert!(matches!(
             reader.next_event().await,
-            Err(ReadError::Unsupported { keyword, .. }) if keyword == "EquivalentTo:"
+            Err(ReadFailure { error: ReadError::Unsupported { keyword, .. }, .. }) if keyword == "EquivalentTo:"
         ));
     }
 }
