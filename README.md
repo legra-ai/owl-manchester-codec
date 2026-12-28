@@ -187,6 +187,49 @@ An individual or annotation value with such a name is read when it is written
 as `:true` or as a full IRI. The writer writes it so, and a boolean with quotes
 and its datatype, so every reader understands both the same way.
 
+### Forms that the OWL API writes
+
+The OWL API, and so Protégé and ROBOT, writes four forms that are not in the
+W3C grammar:
+
+| Form | Example | Axiom |
+| --- | --- | --- |
+| Commas in a key | `HasKey: p, q` | the same as `HasKey: p q` |
+| A class expression after `Class:` | `Class: p some A SubClassOf: B` | `SubClassOf(ObjectSomeValuesFrom(p A) B)` |
+| An inverse property after `ObjectProperty:` | `ObjectProperty: inverse (p) Domain: A` | `ObjectPropertyDomain(ObjectInverseOf(p) A)` |
+| Annotations before the name | `Class: Annotations: rdfs:label "a" A` | `Declaration(Annotation(rdfs:label "a") Class(A))` |
+
+By default each is an error that names the form. `with_owl_api_forms` reads them
+and reports each one as a `Deviation`, with its place and the entity of the frame,
+so that a program can warn about a document that other tools may refuse. The OWL
+API itself cannot read a key without commas
+([#1191](https://github.com/owlcs/owlapi/issues/1191)) or its own frame about an
+inverse property ([#1192](https://github.com/owlcs/owlapi/issues/1192)):
+
+```rust
+use owl_manchester_codec::ManchesterReader;
+use tokio::io::AsyncRead;
+
+fn lenient<R: AsyncRead + Unpin>(reader: ManchesterReader<R>) -> ManchesterReader<R> {
+    reader.with_owl_api_forms(|form| {
+        eprintln!("{}: {:?} is not in the W3C grammar", form.position, form.construct);
+    })
+}
+```
+
+A frame about an expression or an inverse property declares nothing. The
+expression can have `SubClassOf:`, `EquivalentTo:`, `DisjointWith:` and `HasKey:`,
+and needs the property roles as other expressions do. Set the forms for the first
+pass too. A key has commas between all its properties or none. The writer writes
+only what is in the grammar.
+
+`Rule:`, `ValuePartition:`, `SuperClassOf:`, `SuperPropertyOf:` and `Individuals:`
+are keywords of the OWL API that this crate does not read. They are errors that
+name the keyword, in the first pass too. If a document declares a prefix with such
+a name, `Rule:x` is a name as always; the prefix alone, `Rule:`, is an error that
+says so, because it can mean both. No W3C document is lost by that: an
+abbreviated IRI there is a `PNAME_LN` of SPARQL, with something after the colon.
+
 ### Memory
 
 `ManchesterReader::with_memory_budget` sets how many bytes the reader's input

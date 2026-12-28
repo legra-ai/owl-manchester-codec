@@ -23,6 +23,7 @@ mod word;
 pub(super) use buffers::LexerBuffers;
 pub(super) use operand::Operand;
 use places::Mark;
+pub(super) use skim::Skimmed;
 use source::Source;
 pub(super) use word::{Word, WordForm};
 

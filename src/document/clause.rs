@@ -2,6 +2,7 @@ use iri_rfc3987::Iri;
 use owl_structural_model::{Axiom, AxiomAnnotations, ClassExpression, EntityKind};
 use tokio::io::AsyncRead;
 
+use super::frame::UnnamedSubject;
 use super::{
     AnnotatedClass, AnnotationPropertyClause, DocumentEvent, FrameList, FrameSubject, Kind,
     ManchesterReader, ReadError, Stage, Token, WholeClassAxiom, frame_clause, ontology_body,
@@ -21,25 +22,20 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                     class,
                     boundary,
                 } = self.class_operand(clause.spelling(), kind).await?;
-                let subject = ClassExpression::named(subject.into_iri());
+                let subject = self.class_subject(subject)?;
                 (
                     clause.axiom(subject, class).with_annotations(annotations),
                     boundary,
                 )
             }
             FrameList::PropertyDescription(clause) => {
-                self.property_description(clause, subject.into_iri())
-                    .await?
+                self.property_description(clause, subject).await?
             }
             FrameList::PropertyRelation(relation) => {
-                let axiom = self
-                    .property_relation(relation, subject.into_named())
-                    .await?;
+                let axiom = self.property_relation(relation, subject).await?;
                 (axiom, self.lexer.next().await?)
             }
-            FrameList::PropertyCharacteristic => {
-                self.property_characteristic(subject.into_named()).await?
-            }
+            FrameList::PropertyCharacteristic => self.property_characteristic(subject).await?,
             FrameList::IndividualType => self.individual_type(subject.into_individual()).await?,
             FrameList::IndividualFact => self.individual_fact(subject.into_individual()).await?,
             FrameList::IndividualRelation(relation) => {
@@ -166,10 +162,28 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 });
                 Ok(false)
             }
-            Some(token) => Err(ReadError::Syntax {
+            Some(token) => Err(self.unread_token(&token).unwrap_or(ReadError::Syntax {
                 expected: "comma, next clause or frame, or end of document",
                 offset: token.offset,
-            }),
+            })),
+        }
+    }
+
+    /// The class that a frame is about, for one more axiom.
+    #[inline]
+    pub(super) fn class_subject(
+        &mut self,
+        subject: FrameSubject,
+    ) -> Result<ClassExpression, ReadError> {
+        match subject {
+            FrameSubject::Unnamed(unnamed) => match *unnamed {
+                UnnamedSubject::Expression { class, bytes } => {
+                    self.charge(bytes, self.lexer.offset())?;
+                    Ok(class)
+                }
+                UnnamedSubject::Inverse(_) => unreachable!("a class frame is about a class"),
+            },
+            named => Ok(ClassExpression::named(named.into_iri())),
         }
     }
 }

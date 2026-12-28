@@ -2,8 +2,8 @@ use owl_structural_model::{AxiomAnnotations, ClassExpression, EntityKind};
 use tokio::io::AsyncRead;
 
 use super::{
-    ClassExpressions, Kind, ManchesterReader, ReadError, Token, frame_clause, ontology_body,
-    resolve_document_name,
+    ClassExpressions, Kind, ManchesterReader, ReadError, Token, frame_clause,
+    keyword::unread_construct, lexer::Operand, ontology_body, resolve_document_name,
 };
 use crate::{Limits, Name, NameRole, parse_class_tokens};
 
@@ -18,11 +18,12 @@ pub(super) struct AnnotatedClass {
 /// One raw operand span captured for an embedded parser.
 pub(super) struct CapturedOperand {
     pub(super) annotations: AxiomAnnotations,
-    pub(super) operand: super::lexer::Operand,
+    pub(super) operand: Operand,
     pub(super) limits: Limits,
 }
 
-const COMPLEX_START: [&str; 10] = [
+/// What follows a name that starts a class expression.
+pub(super) const COMPLEX_START: [&str; 10] = [
     "and", "or", "that", "some", "only", "min", "max", "exactly", "value", "Self",
 ];
 
@@ -75,6 +76,21 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             operand,
             limits,
         } = self.capture_expression_operand(frame).await?;
+        let class = self.parse_class_operand(&operand, limits)?;
+        Ok(AnnotatedClass {
+            annotations,
+            class,
+            boundary: operand.boundary,
+        })
+    }
+
+    /// Parse the operand whose tokens the lexer holds.
+    #[inline(always)]
+    pub(super) fn parse_class_operand(
+        &mut self,
+        operand: &Operand,
+        limits: Limits,
+    ) -> Result<ClassExpression, ReadError> {
         let ClassExpressions {
             resolve_property, ..
         } = self
@@ -90,7 +106,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             }
             Some(iri)
         };
-        let class = parse_class_tokens(
+        parse_class_tokens(
             &self.lexer.operand,
             operand.span,
             limits,
@@ -98,12 +114,23 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             &mut resolve,
             &mut self.event_budget,
         )
-        .map_err(|error| ReadError::class_operand(operand.offset, error))?;
-        Ok(AnnotatedClass {
-            annotations,
-            class,
-            boundary: operand.boundary,
-        })
+        .map_err(|error| ReadError::class_operand(operand.offset, error))
+    }
+
+    /// The limits of a complex operand, if such operands are read.
+    pub(super) fn operand_limits(&self) -> Option<Limits> {
+        let mut limits = self.class_expressions.as_ref()?.limits;
+        limits.iri_bytes = limits.iri_bytes.min(self.limits.token_bytes);
+        Some(limits)
+    }
+
+    /// Whether a keyword ends an operand in a frame of the kind `frame`.
+    pub(super) fn ends_operand(frame: Option<EntityKind>) -> impl Fn(&str) -> bool {
+        move |word| {
+            ontology_body(word)
+                || frame.is_some_and(|kind| frame_clause(kind, word))
+                || word.strip_suffix(':').and_then(unread_construct).is_some()
+        }
     }
 
     /// Capture one operand source span, reading an optional leading
@@ -112,25 +139,28 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         &mut self,
         frame: Option<EntityKind>,
     ) -> Result<CapturedOperand, ReadError> {
-        let mut limits = self
-            .class_expressions
-            .as_ref()
-            .expect("complex operands enabled")
-            .limits;
-        limits.iri_bytes = limits.iri_bytes.min(self.limits.token_bytes);
+        let limits = self.operand_limits().expect("complex operands enabled");
         let mut annotations = AxiomAnnotations::empty();
         let mut annotated = false;
         loop {
+            let first = self.lexer.start_operand(limits.input_bytes.get());
             let operand = self
                 .lexer
-                .class_operand(limits.input_bytes.get(), |word| {
-                    ontology_body(word) || frame.is_some_and(|kind| frame_clause(kind, word))
-                })
+                .class_operand(first, limits.input_bytes.get(), Self::ends_operand(frame))
                 .await?;
             let leading = matches!(
                 &operand.boundary,
                 Some(Token { kind: Kind::Word(word), .. }) if word == "Annotations:"
             );
+            if !operand.has_operand
+                && !leading
+                && let Some(error) = operand
+                    .boundary
+                    .as_ref()
+                    .and_then(|token| self.unread_token(token))
+            {
+                return Err(error);
+            }
             if annotated && !operand.has_operand {
                 return Err(ReadError::Syntax {
                     expected: "annotated operand",

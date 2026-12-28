@@ -1,5 +1,7 @@
 use std::{fmt, io};
 
+use owl_structural_model::AxiomKind;
+
 use crate::RenderError;
 
 /// Failure to write one document event as Manchester syntax.
@@ -16,8 +18,15 @@ pub enum WriteError {
     },
     /// The prefix name or its namespace cannot be read back.
     PrefixDeclaration { name: String },
-    /// Manchester syntax has no form for this structural value.
-    Unsupported { construct: &'static str },
+    /// Manchester syntax has no form for this axiom.
+    Unsupported {
+        /// What the syntax lacks.
+        construct: &'static str,
+        axiom: AxiomKind,
+        /// The entity or expression that the axiom is about, in Manchester
+        /// syntax with full IRIs; at most the first 200 characters.
+        about: String,
+    },
     /// An IRI annotation subject has no open frame for that IRI.
     ///
     /// The writer cannot choose an entity kind for a new frame from an IRI
@@ -40,9 +49,14 @@ impl fmt::Display for WriteError {
             Self::PrefixDeclaration { name } => {
                 write!(f, "prefix {name:?} cannot be declared in Manchester syntax")
             }
-            Self::Unsupported { construct } => {
-                write!(f, "Manchester syntax cannot express {construct}")
-            }
+            Self::Unsupported {
+                construct,
+                axiom,
+                about,
+            } => write!(
+                f,
+                "Manchester syntax cannot express {construct}: {axiom:?} about {about}"
+            ),
             Self::UnframedAnnotation => {
                 f.write_str("annotation assertion about an IRI without an open frame for it")
             }

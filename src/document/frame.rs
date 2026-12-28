@@ -1,6 +1,7 @@
 use iri_rfc3987::Iri;
 use owl_structural_model::{
-    AnnotationSubject, Axiom, BlankNodeId, ClassExpression, EntityKind, Individual,
+    AnnotationSubject, Axiom, BlankNodeId, ClassExpression, Entity, EntityKind, Individual,
+    ObjectPropertyExpression,
 };
 
 use super::{IndividualRelation, PropertyDescriptionClause, PropertyRelation};
@@ -25,6 +26,30 @@ pub(super) enum Stage {
 pub(super) enum FrameSubject {
     Named(NamedSubject),
     Anonymous(BlankNodeId),
+    /// Rare: one box keeps the copies of the others small.
+    Unnamed(Box<UnnamedSubject>),
+}
+
+/// What a frame in a form of the OWL API is about.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum UnnamedSubject {
+    Expression {
+        class: ClassExpression,
+        /// What it counts in the budget of an event. Every axiom of the frame
+        /// holds a copy.
+        bytes: usize,
+    },
+    /// The inverse of the object property.
+    Inverse(Iri<String>),
+}
+
+impl UnnamedSubject {
+    const fn kind(&self) -> EntityKind {
+        match self {
+            Self::Expression { .. } => EntityKind::Class,
+            Self::Inverse(_) => EntityKind::ObjectProperty,
+        }
+    }
 }
 
 /// The named entity a frame is about. Its IRI can be moved into an axiom.
@@ -44,13 +69,40 @@ impl FrameSubject {
             Self::Named(named) => named.kind,
             // Both forms use the individual-frame clause grammar.
             Self::Anonymous(_) => EntityKind::NamedIndividual,
+            Self::Unnamed(unnamed) => unnamed.kind(),
+        }
+    }
+
+    /// Whether the frame is about something without a name that can be
+    /// neither declared nor annotated.
+    pub(super) const fn is_expression(&self) -> bool {
+        matches!(self, Self::Unnamed(_))
+    }
+
+    #[inline]
+    pub(super) fn entity(&self) -> Option<Entity> {
+        match self {
+            Self::Named(named) => Some(Entity::new(named.kind, named.iri.clone())),
+            _ => None,
+        }
+    }
+
+    pub(super) fn into_object_property(self) -> ObjectPropertyExpression {
+        match self {
+            Self::Unnamed(unnamed) => match *unnamed {
+                UnnamedSubject::Inverse(property) => ObjectPropertyExpression::inverse_of(property),
+                UnnamedSubject::Expression { .. } => {
+                    unreachable!("an object property frame is about a property")
+                }
+            },
+            named => ObjectPropertyExpression::named(named.into_iri()),
         }
     }
 
     pub(super) fn into_named(self) -> NamedSubject {
         match self {
             Self::Named(named) => named,
-            Self::Anonymous(_) => unreachable!("a non-individual frame has a named entity"),
+            _ => unreachable!("this clause belongs to a named entity"),
         }
     }
 
@@ -60,15 +112,15 @@ impl FrameSubject {
 
     pub(super) fn into_individual(self) -> Individual {
         match self {
-            Self::Named(named) => Individual::named(named.iri),
             Self::Anonymous(blank) => Individual::anonymous(blank),
+            named => Individual::named(named.into_iri()),
         }
     }
 
     pub(super) fn into_annotation_subject(self) -> AnnotationSubject {
         match self {
-            Self::Named(named) => AnnotationSubject::Iri(named.iri),
             Self::Anonymous(blank) => AnnotationSubject::AnonymousIndividual(blank),
+            named => AnnotationSubject::Iri(named.into_iri()),
         }
     }
 }

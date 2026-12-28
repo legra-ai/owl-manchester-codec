@@ -16,6 +16,13 @@ pub(super) fn entity_kind(word: &str) -> Option<EntityKind> {
     }
 }
 
+pub(super) const fn property_kind(kind: EntityKind) -> bool {
+    matches!(
+        kind,
+        EntityKind::ObjectProperty | EntityKind::DataProperty | EntityKind::AnnotationProperty
+    )
+}
+
 pub(super) fn miscellaneous(word: &str) -> bool {
     matches!(
         word,
@@ -63,4 +70,17 @@ pub(super) fn frame_clause(kind: EntityKind, word: &str) -> bool {
             matches!(word, "Types:" | "Facts:" | "SameAs:" | "DifferentFrom:")
         }
     }
+}
+
+/// The keyword `prefix:`, if it is one of the OWL API that starts a construct
+/// which this crate does not read. These are not in the W3C grammar.
+pub(crate) fn unread_construct(prefix: &str) -> Option<&'static str> {
+    Some(match prefix {
+        "Rule" => "Rule:",
+        "ValuePartition" => "ValuePartition:",
+        "SuperClassOf" => "SuperClassOf:",
+        "SuperPropertyOf" => "SuperPropertyOf:",
+        "Individuals" => "Individuals:",
+        _ => return None,
+    })
 }

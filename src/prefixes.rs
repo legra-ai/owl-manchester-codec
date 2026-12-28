@@ -193,6 +193,10 @@ impl DocumentPrefixes {
         self.map.len()
     }
 
+    pub(crate) fn is_declared(&self, name: &str) -> bool {
+        self.map.get(name).is_some()
+    }
+
     /// Validate a declaration without recording it.
     pub(crate) fn check(&self, name: &str, namespace: &Iri<String>) -> Result<(), PrefixRejection> {
         Self::check_in(&self.map, name, namespace)

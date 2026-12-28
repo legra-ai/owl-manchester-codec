@@ -107,11 +107,11 @@ async fn refuses_axioms_without_a_manchester_form() {
                 ClassExpression::object_complement_of(class("A")),
                 class("B"),
             ),
-            "a general class axiom",
+            "a general class axiom: SubClassOf about not <urn:A>",
         ),
         (
             Axiom::functional_object_property(ObjectPropertyExpression::inverse_of(iri("urn:p"))),
-            "a characteristic of an inverse property",
+            "a characteristic of an inverse property: FunctionalObjectProperty about inverse <urn:p>",
         ),
         (
             Axiom::object_property_assertion(
@@ -119,26 +119,28 @@ async fn refuses_axioms_without_a_manchester_form() {
                 individual("a"),
                 individual("b"),
             ),
-            "a fact with an inverse property",
+            "a fact with an inverse property: ObjectPropertyAssertion about inverse <urn:p>",
         ),
         (
             Axiom::declaration(Entity::class(iri("urn:A"))).with_annotations(comment("x")),
-            "an annotated declaration",
+            "an annotated declaration: Declaration about <urn:A>",
         ),
         (
             Axiom::has_key(
                 ClassExpression::object_complement_of(class("A")),
                 KeyProperties::try_new(vec![property("p")], Vec::new()).unwrap(),
             ),
-            "a key on a class expression",
+            "a key on a class expression: HasKey about not <urn:A>",
         ),
     ] {
         let mut writer = writer();
         writer.write_event(&ontology()).await.unwrap();
-        assert!(matches!(
-            writer.write_event(&axiom(value)).await,
-            Err(WriteError::Unsupported { construct }) if construct == expected
-        ));
+        let error = writer.write_event(&axiom(value)).await.unwrap_err();
+        assert!(matches!(error, WriteError::Unsupported { .. }));
+        assert_eq!(
+            error.to_string(),
+            format!("Manchester syntax cannot express {expected}")
+        );
     }
     let mut writer = writer();
     writer.write_event(&ontology()).await.unwrap();
@@ -241,4 +243,22 @@ async fn a_failed_sink_stops_the_writer() {
         writer.write_event(&ontology()).await,
         Err(WriteError::Stopped)
     ));
+}
+
+#[tokio::test]
+async fn the_error_for_an_axiom_cuts_a_long_expression() {
+    let long = Axiom::sub_class_of(
+        ClassExpression::object_complement_of(class(&"é".repeat(250))),
+        class("B"),
+    );
+    let mut writer = writer();
+    writer.write_event(&ontology()).await.unwrap();
+    let error = writer.write_event(&axiom(long)).await.unwrap_err();
+    let about = error.to_string();
+    let about = about.split_once("about ").unwrap().1;
+    assert!(
+        about.starts_with("not <urn:éé") && about.ends_with("é ..."),
+        "{about}"
+    );
+    assert_eq!(about.chars().count(), 204);
 }

@@ -6,7 +6,11 @@ use iri_rfc3987::Iri;
 use owl_structural_model::{BuiltInEntity, DeclarationFacts, Entity, EntityKind, VocabularyTerm};
 use tokio::io::AsyncRead;
 
-use super::{Kind, ManchesterReader, ReadError, ReadFailure, Stage, Token, entity_kind};
+use super::keyword::property_kind;
+use super::lexer::Skimmed;
+use super::{
+    GrammarDeviation, Kind, ManchesterReader, ReadError, ReadFailure, Stage, Token, entity_kind,
+};
 use crate::{
     Limits, NameRole,
     event_budget::{EventBudget, Exceeded},
@@ -114,13 +118,18 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                     None => continue,
                 },
                 None => match self.lexer.next_property_frame().await? {
-                    Some(kind) => kind,
+                    Some(Skimmed::Frame(kind)) => kind,
+                    Some(Skimmed::Unread { keyword, offset }) => {
+                        return Err(self.unread_keyword(keyword, offset));
+                    }
                     None => return Ok(declared),
                 },
             };
             self.lexer.start_clause();
             self.event_budget.start_event();
-            let token = self.required("frame subject").await?;
+            let Some(token) = self.property_subject(kind).await? else {
+                continue;
+            };
             let offset = token.offset;
             let property = self.resolve_iri(token)?;
             if declared.kinds_of(&property).is_empty() {
@@ -134,17 +143,40 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         }
     }
 
+    /// The name of a property frame; `None` for the inverse of a property,
+    /// which declares nothing.
+    async fn property_subject(&mut self, kind: EntityKind) -> Result<Option<Token>, ReadError> {
+        let token = self.required("frame subject").await?;
+        match token.starts_form(kind) {
+            None => Ok(Some(token)),
+            // Rare, so an ordinary frame does not make room for it.
+            Some(construct) => Box::pin(self.owl_api_property(construct, token)).await,
+        }
+    }
+
+    async fn owl_api_property(
+        &mut self,
+        construct: GrammarDeviation,
+        token: Token,
+    ) -> Result<Option<Token>, ReadError> {
+        self.owl_api_form(construct, token.offset)?;
+        if construct == GrammarDeviation::InversePropertyFrame {
+            self.property_iri(token).await?;
+            return Ok(None);
+        }
+        // The annotations are dropped, so the scope of their anonymous
+        // individuals does not matter.
+        self.blank_scope.get_or_insert_with(|| {
+            Iri::parse_owned("urn:unused".to_owned()).expect("an absolute IRI")
+        });
+        self.operand_annotation_list().await?;
+        self.required("name after the annotations").await.map(Some)
+    }
+
     fn property_frame(token: &Token) -> Option<EntityKind> {
         let Kind::Word(word) = &token.kind else {
             return None;
         };
-        entity_kind(word).filter(|kind| {
-            matches!(
-                kind,
-                EntityKind::ObjectProperty
-                    | EntityKind::DataProperty
-                    | EntityKind::AnnotationProperty
-            )
-        })
+        entity_kind(word).filter(|&kind| property_kind(kind))
     }
 }

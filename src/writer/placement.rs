@@ -4,9 +4,9 @@ use owl_structural_model::{
 };
 
 use super::{
-    WriteError,
     clause::{Clause, FactTarget},
     miscellaneous::Miscellaneous,
+    refusal::{About, Refusal},
     subject::FrameSubject,
 };
 
@@ -29,7 +29,7 @@ impl<'a> Placement<'a> {
     /// Binary equivalence, disjointness and individual relations become a
     /// clause of the open frame when one operand is its subject, and
     /// miscellaneous axioms otherwise.
-    pub(super) fn of(axiom: &'a Axiom, open: Option<&FrameSubject>) -> Result<Self, WriteError> {
+    pub(super) fn of(axiom: &'a Axiom, open: Option<&FrameSubject>) -> Result<Self, Refusal<'a>> {
         use Axiom::*;
         Ok(match axiom {
             Declaration {
@@ -37,7 +37,7 @@ impl<'a> Placement<'a> {
                 annotations,
             } => {
                 if !annotations.is_empty() {
-                    return unsupported("an annotated declaration");
+                    return Refusal::no_form("an annotated declaration", About::Entity(entity));
                 }
                 Self::Declaration(entity)
             }
@@ -139,7 +139,12 @@ impl<'a> Placement<'a> {
                         | (other, subject @ ObjectPropertyExpression::Named(_)) => {
                             Self::object(subject, Clause::InverseOf(other), "")?
                         }
-                        _ => return unsupported("an inverse pair of inverse properties"),
+                        _ => {
+                            return Refusal::no_form(
+                                "an inverse pair of inverse properties",
+                                About::Property(&pair[0]),
+                            );
+                        }
                     },
                 }
             }
@@ -254,7 +259,7 @@ impl<'a> Placement<'a> {
                     }
                     AnnotationSubject::Iri(iri) => match open {
                         Some(open) if open.has_iri(iri) => open.clone(),
-                        _ => return Err(WriteError::UnframedAnnotation),
+                        _ => return Err(Refusal::UnframedAnnotation),
                     },
                 };
                 Self::clause(subject, Clause::Annotation { property, value })
@@ -283,31 +288,31 @@ impl<'a> Placement<'a> {
     }
 
     fn class(
-        class: &ClassExpression,
+        class: &'a ClassExpression,
         clause: Clause<'a>,
         construct: &'static str,
-    ) -> Result<Self, WriteError> {
+    ) -> Result<Self, Refusal<'a>> {
         match FrameSubject::class(class) {
             Some(subject) => Ok(Self::clause(subject, clause)),
-            None => unsupported(construct),
+            None => Refusal::no_form(construct, About::Class(class)),
         }
     }
 
     fn object(
-        property: &ObjectPropertyExpression,
+        property: &'a ObjectPropertyExpression,
         clause: Clause<'a>,
         construct: &'static str,
-    ) -> Result<Self, WriteError> {
+    ) -> Result<Self, Refusal<'a>> {
         match FrameSubject::object_property(property) {
             Some(subject) => Ok(Self::clause(subject, clause)),
-            None => unsupported(construct),
+            None => Refusal::no_form(construct, About::Property(property)),
         }
     }
 
     fn characteristic(
-        property: &ObjectPropertyExpression,
+        property: &'a ObjectPropertyExpression,
         characteristic: &'static str,
-    ) -> Result<Self, WriteError> {
+    ) -> Result<Self, Refusal<'a>> {
         Self::object(
             property,
             Clause::Characteristic(characteristic),
@@ -334,9 +339,9 @@ impl<'a> Placement<'a> {
         property: &'a ObjectPropertyExpression,
         source: &Individual,
         target: &'a Individual,
-    ) -> Result<Self, WriteError> {
+    ) -> Result<Self, Refusal<'a>> {
         let ObjectPropertyExpression::Named(property) = property else {
-            return unsupported("a fact with an inverse property");
+            return Refusal::no_form("a fact with an inverse property", About::Property(property));
         };
         Ok(Self::clause(
             FrameSubject::individual(source),
@@ -363,8 +368,4 @@ impl<'a> Placement<'a> {
             },
         )
     }
-}
-
-fn unsupported<T>(construct: &'static str) -> Result<T, WriteError> {
-    Err(WriteError::Unsupported { construct })
 }

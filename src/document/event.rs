@@ -1,10 +1,10 @@
-use owl_structural_model::{Axiom, Entity, EntityKind, Individual};
+use owl_structural_model::EntityKind;
 use tokio::io::AsyncRead;
 
-use super::frame::NamedSubject;
 use super::{
-    DocumentEvent, FrameList, FrameSubject, IndividualRelation, Kind, ManchesterReader,
+    DocumentEvent, FrameList, GrammarDeviation, IndividualRelation, Kind, ManchesterReader,
     PropertyList, ReadError, Stage, Token, WholeClassAxiom, entity_kind, frame_clause,
+    operand::COMPLEX_START,
 };
 
 impl<R: AsyncRead + Unpin> ManchesterReader<R> {
@@ -75,7 +75,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             ("SubPropertyChain:", Stage::Frame { subject, .. })
                 if subject.kind() == EntityKind::ObjectProperty =>
             {
-                self.property_chain(subject.clone().into_iri(), offset)
+                self.property_chain(subject.clone().into_object_property(), offset)
                     .await
             }
             (
@@ -95,11 +95,17 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 self.datatype_definition(subject.clone().into_iri()).await
             }
             ("HasKey:", Stage::Frame { subject, .. }) if subject.kind() == EntityKind::Class => {
-                self.has_key(subject.clone().into_iri(), offset).await
+                self.has_key(subject.clone(), offset).await
             }
             ("DisjointUnionOf:", Stage::Frame { subject, .. })
                 if subject.kind() == EntityKind::Class =>
             {
+                if subject.is_expression() {
+                    return Err(ReadError::Syntax {
+                        expected: "class name as the subject of DisjointUnionOf:",
+                        offset,
+                    });
+                }
                 self.whole_class_axiom(
                     WholeClassAxiom::DisjointUnion(subject.clone().into_iri()),
                     offset,
@@ -150,42 +156,32 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             (word, Stage::Frame { subject, .. })
                 if let Some(list) = FrameList::parse(subject.kind(), word) =>
             {
+                if list == FrameList::Annotations && subject.is_expression() {
+                    return Err(ReadError::Syntax {
+                        expected: "name as the subject of Annotations:",
+                        offset,
+                    });
+                }
                 self.frame_item(list, subject.clone()).await
             }
             (word, Stage::Frame { subject, .. }) if frame_clause(subject.kind(), word) => {
                 Err(ReadError::Unsupported { keyword, offset })
             }
-            _ => Err(ReadError::Syntax {
-                expected: self.stage.expected(),
-                offset,
-            }),
+            // Nothing but the subject was read before such a word.
+            (word, Stage::Frame { subject, .. })
+                if subject.kind() == EntityKind::Class && COMPLEX_START.contains(&word) =>
+            {
+                Err(ReadError::OwlApiForm {
+                    construct: GrammarDeviation::ClassExpressionFrame,
+                    offset,
+                })
+            }
+            _ => Err(self
+                .unread_construct(&keyword, offset)
+                .unwrap_or(ReadError::Syntax {
+                    expected: self.stage.expected(),
+                    offset,
+                })),
         }
-    }
-
-    pub(super) async fn frame_start(
-        &mut self,
-        kind: EntityKind,
-    ) -> Result<Option<DocumentEvent>, ReadError> {
-        let token = self.required("frame subject").await?;
-        let subject = match kind {
-            EntityKind::NamedIndividual => match self.resolve_individual(token, "Individual:")? {
-                Individual::Named(iri) => FrameSubject::named(kind, iri),
-                Individual::Anonymous(blank) => FrameSubject::Anonymous(blank),
-            },
-            EntityKind::Datatype => FrameSubject::named(kind, self.resolve_datatype(token)?),
-            _ => FrameSubject::named(kind, self.resolve_iri(token)?),
-        };
-        let declaration = match &subject {
-            FrameSubject::Named(NamedSubject { kind, iri }) => Some(DocumentEvent::Axiom(
-                Box::new(Axiom::declaration(Entity::new(*kind, iri.clone()))),
-            )),
-            FrameSubject::Anonymous(_) => None,
-        };
-        self.stage = Stage::Frame {
-            subject,
-            next: None,
-            datatype_defined: false,
-        };
-        Ok(declaration)
     }
 }

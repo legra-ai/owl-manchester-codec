@@ -1,5 +1,6 @@
 use std::{fmt, io};
 
+use super::GrammarDeviation;
 use crate::ParseError;
 
 /// Manchester syntax, support, resource, or source failure.
@@ -14,6 +15,21 @@ pub enum ReadError {
         offset: usize,
     },
     Unsupported {
+        keyword: String,
+        offset: usize,
+    },
+    /// A form that the OWL API writes and that is not in the W3C grammar.
+    /// [`ManchesterReader::with_owl_api_forms`] reads it.
+    ///
+    /// [`ManchesterReader::with_owl_api_forms`]: crate::ManchesterReader::with_owl_api_forms
+    OwlApiForm {
+        construct: GrammarDeviation,
+        offset: usize,
+    },
+    /// A word such as `Rule:` that is a prefixed name, because the document
+    /// declares the prefix, and also starts a construct of the OWL API. A name
+    /// has to be written in full here.
+    AmbiguousKeyword {
         keyword: String,
         offset: usize,
     },
@@ -120,6 +136,8 @@ impl ReadError {
             } => None,
             Self::Syntax { offset, .. }
             | Self::Unsupported { offset, .. }
+            | Self::OwlApiForm { offset, .. }
+            | Self::AmbiguousKeyword { offset, .. }
             | Self::Utf8 { offset }
             | Self::TokenLimit { offset, .. }
             | Self::PrefixLimit { offset, .. }
@@ -147,6 +165,17 @@ impl fmt::Display for ReadError {
             Self::Unsupported { keyword, .. } => {
                 write!(f, "unsupported Manchester production {keyword:?}")
             }
+            Self::OwlApiForm { construct, .. } => write!(
+                f,
+                "not in the W3C grammar: {}; the OWL API writes this form, and \
+                 ManchesterReader::with_owl_api_forms reads it",
+                construct.describe()
+            ),
+            Self::AmbiguousKeyword { keyword, .. } => write!(
+                f,
+                "{keyword:?} is a name with a declared prefix and also starts a construct of \
+                 the OWL API that is not supported; write the name as a full IRI"
+            ),
             Self::Utf8 { .. } => f.write_str("invalid UTF-8 in token"),
             Self::TokenLimit { limit, .. } => {
                 write!(f, "token or expanded IRI exceeds {limit} bytes")
