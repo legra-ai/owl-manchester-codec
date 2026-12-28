@@ -97,7 +97,7 @@ fn rejects_frame_and_unsupported_expression_syntax_without_partial_result() {
         "(Person",
         "Person Doctor",
         "not not Person",
-        "and:Person",
+        "Class:Person",
     ] {
         assert!(
             parse_class_expression(input, options(16), |_, _| Some(iri("urn:any"))).is_err(),

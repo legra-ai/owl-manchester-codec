@@ -82,7 +82,7 @@ async fn refuses_bad_header_syntax_and_prefix_rebinding() {
     for input in [
         "",
         "Prefix: ex: <urn:ex:>",
-        "Prefix: integer: <urn:x> Ontology:",
+        "Prefix: Import: <urn:x> Ontology:",
         "Prefix: .bad: <urn:x> Ontology:",
         "Prefix: owl: <urn:changed> Ontology:",
         "Prefix: ex: <urn:x> Prefix: ex: <urn:x> Ontology:",
