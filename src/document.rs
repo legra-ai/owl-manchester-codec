@@ -14,6 +14,8 @@ mod buffers;
 pub use buffers::ReaderBuffers;
 mod clause;
 mod commented;
+mod context;
+use context::OutsideProperties;
 mod declared;
 use clause::unannotated_list_operand;
 mod deviation;
@@ -93,6 +95,8 @@ pub struct ManchesterReader<R> {
     stage: Stage,
     stopped: bool,
     class_expressions: Option<ClassExpressions>,
+    /// Set to ask for declarations outside the document.
+    outside: Option<Box<OutsideProperties>>,
     /// Set to read the forms of the OWL API too.
     on_deviation: Option<Box<deviation::OnDeviation>>,
     blank_scope: Option<Iri<String>>,
@@ -126,7 +130,8 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
 
     /// Enable complex class descriptions and data ranges in frame clauses
     /// with an explicit per-operand byte and depth budget. The property resolver receives expanded IRIs and
-    /// confirms object and data roles, including declarations from imports.
+    /// confirms object and data roles, including declarations from imports,
+    /// unless [`Self::with_declaration_context`] gives those.
     /// [`Self::with_declared_properties`]
     /// supplies one for the document itself.
     /// A supplied scope applies to the entire document. Passing `None` keeps

@@ -83,8 +83,9 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
 
     /// [`Self::with_class_expressions`] for a document with the properties
     /// `declared`, as [`Self::declared_properties`] gives them. Declare the
-    /// properties of its imports in it too, if there are any. The properties
-    /// that OWL 2 itself has, such as `owl:topObjectProperty`, are known.
+    /// properties of its imports in it too, if there are any, or let
+    /// [`Self::with_declaration_context`] ask for them. The properties that
+    /// OWL 2 itself has, such as `owl:topObjectProperty`, are known.
     #[must_use]
     pub fn with_declared_properties(
         self,

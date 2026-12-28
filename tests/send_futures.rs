@@ -5,6 +5,7 @@ use std::num::NonZeroUsize;
 use owl_manchester_codec::{
     DocumentEvent, DocumentLimits, ManchesterReader, ManchesterWriter, RenderLimits,
 };
+use owl_structural_model::NoDeclarations;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 fn assert_send<T: Send>(value: T) -> T {
@@ -21,6 +22,8 @@ fn public_futures_are_send() {
             prefixes: 0,
         };
         let mut reader = ManchesterReader::new(source, limits);
+        drop(assert_send(reader.next_event()));
+        let mut reader = reader.with_declaration_context(NoDeclarations);
         drop(assert_send(reader.next_event()));
         let limits = RenderLimits {
             output_bytes: NonZeroUsize::MIN,

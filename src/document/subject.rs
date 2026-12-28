@@ -232,6 +232,9 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             .lexer
             .class_operand(first, limits.input_bytes.get(), Self::ends_operand(kind))
             .await?;
+        if self.asks_outside() {
+            Box::pin(self.ask_for_operand(&operand)).await?;
+        }
         let class = self.parse_class_operand(&operand, limits)?;
         let bytes = self.event_budget.used();
         let end = operand.boundary.as_ref().map(|token| token.offset);

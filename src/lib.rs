@@ -28,7 +28,8 @@ pub use limits::Limits;
 pub use memory_budget::reader::{MemoryBudget, MemoryBudgetError};
 pub use name::{Name, NameRole};
 pub use owl_structural_model::{
-    Comment, CommentPlace, DeclarationFacts, EventComments, EventNumber, Occurrences,
+    Comment, CommentPlace, DeclarationContext, DeclarationFacts, DeclarationLookupError,
+    EventComments, EventNumber, Occurrences,
 };
 pub use parse_error::ParseError;
 pub(crate) use parser::{Kind, Parser, Token, frame_keyword, reserved};

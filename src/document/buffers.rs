@@ -60,6 +60,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             stage: Stage::Prefixes,
             stopped: false,
             class_expressions: None,
+            outside: None,
             on_deviation: None,
             blank_scope: None,
             annotation_depth: Limits::ANNOTATION_DEPTH,
