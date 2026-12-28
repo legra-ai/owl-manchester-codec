@@ -22,9 +22,11 @@ use crate::{DocumentEvent, Limits, RenderLimits};
 /// back to the same axiom multiset. When another axiom starts a frame that
 /// the stream did not declare, the reread document gains that declaration.
 ///
-/// Prefix declarations keep their full namespace IRIs. Every later IRI is
-/// written as a prefixed name when a declared namespace (the longest one)
-/// leaves a SPARQL 1.0 `PN_LOCAL` local part, and as `<full IRI>` otherwise.
+/// Prefix declarations keep their full namespace IRIs, and those of the
+/// ontology, its version and its imports are also written in full, as the OWL
+/// API does. Every other IRI is written as a prefixed name when a declared
+/// namespace (the longest one) leaves a SPARQL 1.0 `PN_LOCAL` local part, and
+/// as `<full IRI>` otherwise.
 /// Undeclared standard prefixes are not used. A redeclared prefix name is
 /// refused.
 ///

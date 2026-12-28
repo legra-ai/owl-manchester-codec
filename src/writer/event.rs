@@ -131,7 +131,7 @@ impl EventWriter {
             }
             (DocumentEvent::Import(iri), Stage::Imports) => {
                 renderer.push("Import: ")?;
-                renderer.iri(iri)?;
+                renderer.full_iri(iri)?;
                 renderer.push("\n")?;
                 (Stage::Imports, None)
             }
@@ -196,7 +196,7 @@ impl EventWriter {
         renderer.push("Prefix: ")?;
         renderer.push(name)?;
         renderer.push(": ")?;
-        renderer.iri(namespace)?;
+        renderer.full_iri(namespace)?;
         renderer.push("\n")?;
         let text = Lines::new(self.limits).event(renderer.into_output()?, comments, Space::Any)?;
         self.prefixes
@@ -246,6 +246,8 @@ impl EventWriter {
     }
 }
 
+/// The addresses of the ontology, its version and its imports are written in
+/// full, as the OWL API does, so that a file does not change between tools.
 fn ontology(renderer: &mut Renderer<'_>, identity: &OntologyId) -> Result<(), WriteError> {
     renderer.push("Ontology:")?;
     for iri in [identity.ontology_iri(), identity.version_iri()]
@@ -253,7 +255,7 @@ fn ontology(renderer: &mut Renderer<'_>, identity: &OntologyId) -> Result<(), Wr
         .flatten()
     {
         renderer.push(" ")?;
-        renderer.iri(iri)?;
+        renderer.full_iri(iri)?;
     }
     renderer.push("\n")?;
     Ok(())

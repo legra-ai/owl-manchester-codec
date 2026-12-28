@@ -64,7 +64,6 @@ async fn writes_declared_namespaces_as_prefixed_names_and_reads_them_back() {
         written.contains("Prefix: ex: <http://example.org/vocab/>\n"),
         "{written}"
     );
-    assert!(written.contains("Ontology: ex:onto\n"), "{written}");
     assert!(written.contains("\nClass: :A\n"), "{written}");
     assert!(written.contains("SubClassOf: ex:B"), "{written}");
     // The longest declared namespace wins.
@@ -109,6 +108,32 @@ async fn falls_back_to_full_iris_when_no_prefixed_name_reads_back() {
     );
     let reread = NO_DATA.read(&written).await;
     assert_eq!(Document::new(&reread), Document::new(&events), "{written}");
+}
+
+/// As the OWL API writes them, so that a file does not change between tools.
+#[tokio::test]
+async fn header_iris_are_written_in_full() {
+    let events = [
+        prefix("ex", "http://example.org/"),
+        DocumentEvent::Ontology(OntologyId::versioned(
+            iri("http://example.org/onto"),
+            iri("http://example.org/onto-1"),
+        )),
+        DocumentEvent::Import(iri("http://example.org/other")),
+        axiom(Axiom::declaration(Entity::class(iri(
+            "http://example.org/onto",
+        )))),
+        DocumentEvent::End,
+    ];
+    let written = write(&events).await;
+    assert_eq!(
+        written,
+        "Prefix: ex: <http://example.org/>\n\
+         Ontology: <http://example.org/onto> <http://example.org/onto-1>\n\
+         Import: <http://example.org/other>\n\nClass: ex:onto\n"
+    );
+    let reread = NO_DATA.read(&written).await;
+    assert_eq!(Document::new(&reread), Document::new(&events));
 }
 
 #[tokio::test]

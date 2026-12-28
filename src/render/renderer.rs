@@ -174,6 +174,12 @@ impl<'a> Renderer<'a> {
             self.output.push_str(name.local().as_str());
             return Ok(());
         }
+        self.full_iri(iri)
+    }
+
+    /// Write `iri` in full, also if a prefix could shorten it.
+    pub(crate) fn full_iri(&mut self, iri: &Iri<String>) -> Result<(), RenderError> {
+        self.check_iri(iri)?;
         self.push("<")?;
         self.push(iri.as_str())?;
         self.push(">")
