@@ -1,3 +1,4 @@
+/// Whether `word`, as written, is a keyword and so no simple IRI.
 pub(crate) fn reserved(word: &str) -> bool {
     word.strip_suffix(':').is_some_and(frame_keyword)
         || matches!(
@@ -40,6 +41,7 @@ pub(crate) fn reserved(word: &str) -> bool {
         )
 }
 
+/// Whether `word:` is a keyword, and so no prefix.
 pub(crate) fn frame_keyword(word: &str) -> bool {
     matches!(
         word,

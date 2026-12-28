@@ -8,7 +8,7 @@ use iri_namespace::{
 };
 use iri_rfc3987::Iri;
 
-use crate::{frame_keyword, reserved};
+use crate::frame_keyword;
 
 /// The name syntax of every prefixed name in this crate.
 pub(crate) const SYNTAX: NameSyntax = NameSyntax::OwlManchester;
@@ -84,10 +84,10 @@ pub(crate) struct AbbreviatedIri<'a> {
 
 impl<'a> AbbreviatedIri<'a> {
     /// A prefixed name the lexer read, split at `colon`: both parts are
-    /// lexically valid, so only the label's reservation is checked.
+    /// lexically valid, so only the label is compared with the keywords.
     pub(crate) fn lexed(text: &'a str, colon: usize) -> Option<Self> {
         let (prefix, local) = (&text[..colon], &text[colon + 1..]);
-        if !prefix.is_empty() && (reserved(prefix) || frame_keyword(prefix)) {
+        if frame_keyword(prefix) {
             return None;
         }
         Some(Self { prefix, local })
@@ -105,9 +105,11 @@ impl<'a> AbbreviatedIri<'a> {
     }
 
     /// Whether a non-empty label can be declared and read back.
+    ///
+    /// A prefix name has its colon with it, so only the keywords that end in
+    /// one are excluded: `Class:` is a keyword, `some:` is not.
     fn usable_label(label: &str) -> bool {
-        !reserved(label)
-            && !frame_keyword(label)
+        !frame_keyword(label)
             && PrefixLabel::try_new(label).is_ok_and(|label| SYNTAX.accepts_prefix(&label))
     }
 
