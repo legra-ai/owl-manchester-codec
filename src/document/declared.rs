@@ -119,9 +119,9 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                     None => continue,
                 },
                 None => match self.lexer.next_property_frame().await? {
-                    Some(Skimmed::Frame(kind)) => kind,
-                    Some(Skimmed::Unread { keyword, offset }) => {
-                        return Err(self.unread_keyword(keyword, offset));
+                    Some((Skimmed::Frame(kind), _)) => kind,
+                    Some((Skimmed::Unread(construct), offset)) => {
+                        return Err(self.unread_keyword(construct.keyword(), offset));
                     }
                     None => return Ok(declared),
                 },

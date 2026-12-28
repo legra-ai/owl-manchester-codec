@@ -3,7 +3,7 @@ use tokio::io::AsyncRead;
 
 use super::{
     ClassExpressions, Kind, ManchesterReader, ReadError, Token, frame_clause,
-    keyword::unread_construct, lexer::Operand, ontology_body, resolve_document_name,
+    keyword::UnreadConstruct, lexer::Operand, ontology_body, resolve_document_name,
 };
 use crate::{Limits, Name, NameRole, parse_class_tokens};
 
@@ -134,7 +134,10 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         move |word| {
             ontology_body(word)
                 || frame.is_some_and(|kind| frame_clause(kind, word))
-                || word.strip_suffix(':').and_then(unread_construct).is_some()
+                || word
+                    .strip_suffix(':')
+                    .and_then(UnreadConstruct::of)
+                    .is_some()
         }
     }
 

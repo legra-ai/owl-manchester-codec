@@ -6,6 +6,7 @@ use std::num::NonZeroUsize;
 use iri_rfc3987::Iri;
 use owl_structural_model::CommentTrack;
 use rdf_structural_model::DocumentPosition;
+use rdf_winnow::Input;
 use rdf_winnow::owl::{ManchesterPunctuation, OwlName, OwlNumberKind, owl_comment};
 use tokio::io::AsyncRead;
 
@@ -133,10 +134,12 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
         let offset = self.source.offset();
         self.source.places.mark(Mark::Token, offset);
         self.source.places.start_token(offset);
-        let kind = self
-            .source
-            .lex(|input| Lexeme::read(input, false).map(Kind::of))
-            .await?
+        let mut read = |input: &mut Input<'_>| Lexeme::read(input, false).map(Kind::of);
+        let kind = match self.source.lex_buffered(&mut read) {
+            None => self.source.lex(read).await?,
+            Some(kind) => kind?,
+        };
+        let kind = kind
             .map_err(|failure| Self::failure(failure, "header token", offset))?
             .ok_or(ReadError::Syntax {
                 expected: "header token",

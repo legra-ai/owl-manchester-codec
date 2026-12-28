@@ -3,7 +3,7 @@ use tokio::io::AsyncRead;
 
 use super::{
     DocumentEvent, FrameList, GrammarDeviation, IndividualRelation, Kind, ManchesterReader,
-    PropertyList, ReadError, Stage, Token, WholeClassAxiom, entity_kind, frame_clause,
+    PropertyList, ReadError, Stage, Token, WholeClassAxiom, entity_kind, frame_clause, lexer::Word,
     operand::COMPLEX_START,
 };
 
@@ -56,13 +56,13 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 }
                 continue;
             }
-            return self.dispatch_event(keyword.into_string(), offset).await;
+            return self.dispatch_event(keyword, offset).await;
         }
     }
 
     pub(super) async fn dispatch_event(
         &mut self,
-        keyword: String,
+        keyword: Word,
         offset: usize,
     ) -> Result<DocumentEvent, ReadError> {
         match (keyword.as_str(), &self.stage) {
@@ -165,7 +165,10 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 self.frame_item(list, subject.clone()).await
             }
             (word, Stage::Frame { subject, .. }) if frame_clause(subject.kind(), word) => {
-                Err(ReadError::Unsupported { keyword, offset })
+                Err(ReadError::Unsupported {
+                    keyword: keyword.into_string(),
+                    offset,
+                })
             }
             // Nothing but the subject was read before such a word.
             (word, Stage::Frame { subject, .. })

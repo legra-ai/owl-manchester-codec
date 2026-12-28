@@ -72,15 +72,37 @@ pub(super) fn frame_clause(kind: EntityKind, word: &str) -> bool {
     }
 }
 
-/// The keyword `prefix:`, if it is one of the OWL API that starts a construct
-/// which this crate does not read. These are not in the W3C grammar.
-pub(crate) fn unread_construct(prefix: &str) -> Option<&'static str> {
-    Some(match prefix {
-        "Rule" => "Rule:",
-        "ValuePartition" => "ValuePartition:",
-        "SuperClassOf" => "SuperClassOf:",
-        "SuperPropertyOf" => "SuperPropertyOf:",
-        "Individuals" => "Individuals:",
-        _ => return None,
-    })
+/// A construct of the OWL API which this crate does not read. These are not
+/// in the W3C grammar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UnreadConstruct {
+    Rule,
+    ValuePartition,
+    SuperClassOf,
+    SuperPropertyOf,
+    Individuals,
+}
+
+impl UnreadConstruct {
+    /// The construct that starts with the keyword `prefix:`.
+    pub(crate) fn of(prefix: &str) -> Option<Self> {
+        Some(match prefix {
+            "Rule" => Self::Rule,
+            "ValuePartition" => Self::ValuePartition,
+            "SuperClassOf" => Self::SuperClassOf,
+            "SuperPropertyOf" => Self::SuperPropertyOf,
+            "Individuals" => Self::Individuals,
+            _ => return None,
+        })
+    }
+
+    pub(crate) const fn keyword(self) -> &'static str {
+        match self {
+            Self::Rule => "Rule:",
+            Self::ValuePartition => "ValuePartition:",
+            Self::SuperClassOf => "SuperClassOf:",
+            Self::SuperPropertyOf => "SuperPropertyOf:",
+            Self::Individuals => "Individuals:",
+        }
+    }
 }

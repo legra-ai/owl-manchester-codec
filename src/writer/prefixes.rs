@@ -6,7 +6,7 @@ use iri_namespace::{
 };
 use iri_rfc3987::Iri;
 
-use crate::document::keyword::unread_construct;
+use crate::document::keyword::UnreadConstruct;
 use crate::prefixes::{DocumentPrefixes, PrefixRejection, SYNTAX};
 
 /// The prefixes that the document being written declares.
@@ -50,7 +50,8 @@ impl WriterPrefixes {
         match self.names.abbreviate(iri.as_str(), IriPlace::Object) {
             // `Rule:` would be read as the start of a rule.
             IriForm::Prefixed(name)
-                if name.len() == name.head().len() && unread_construct(name.prefix()).is_some() =>
+                if name.len() == name.head().len()
+                    && UnreadConstruct::of(name.prefix()).is_some() =>
             {
                 None
             }
