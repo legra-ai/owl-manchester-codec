@@ -14,6 +14,7 @@ mod buffers;
 pub use buffers::ReaderBuffers;
 mod clause;
 mod commented;
+mod declared;
 use clause::unannotated_list_operand;
 mod error;
 pub use error::ReadError;
@@ -104,6 +105,15 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     /// the default size of an event.
     pub const DEFAULT_AXIOM_OPERAND_LIMIT: usize = 1 << 18;
 
+    /// Read `source` with names only.
+    ///
+    /// Not all of the syntax can be read this way. A class expression such as
+    /// `p some x`, a data range, `HasKey:`, `EquivalentProperties:` and
+    /// `DisjointProperties:` are errors, because a document need not tell
+    /// before such a place whether a property is an object or a data
+    /// property. For any document, first read what it declares with
+    /// [`Self::declared_properties`] and give that to
+    /// [`Self::with_declared_properties`].
     pub fn new(source: R, limits: DocumentLimits) -> Self {
         Self::with_buffers(source, limits, ReaderBuffers::new())
     }
@@ -111,6 +121,8 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     /// Enable complex class descriptions and data ranges in frame clauses
     /// with an explicit per-operand byte and depth budget. The property resolver receives expanded IRIs and
     /// confirms object and data roles, including declarations from imports.
+    /// [`Self::with_declared_properties`]
+    /// supplies one for the document itself.
     /// A supplied scope applies to the entire document. Passing `None` keeps
     /// any scope already set with `with_blank_scope`.
     pub fn with_class_expressions(

@@ -60,6 +60,14 @@ pub enum ReadError {
         limit: usize,
         offset: usize,
     },
+    /// The declared properties take more than
+    /// [`ManchesterReader::declared_properties`] may hold.
+    ///
+    /// [`ManchesterReader::declared_properties`]: crate::ManchesterReader::declared_properties
+    DeclaredPropertiesLimit {
+        limit: usize,
+        offset: usize,
+    },
     DataRange {
         offset: usize,
         error: ParseError,
@@ -119,7 +127,8 @@ impl ReadError {
             | Self::AnnotationDepthLimit { offset, .. }
             | Self::AxiomOperandLimit { offset, .. }
             | Self::CommentLimit { offset, .. }
-            | Self::EventLimit { offset, .. } => Some(*offset),
+            | Self::EventLimit { offset, .. }
+            | Self::DeclaredPropertiesLimit { offset, .. } => Some(*offset),
             Self::DataRange { offset, error } | Self::ClassExpression { offset, error } => {
                 Some(offset + error.offset().unwrap_or(0))
             }
@@ -185,6 +194,10 @@ impl fmt::Display for ReadError {
             Self::EventLimit { limit, offset } => {
                 write!(f, "event exceeds {limit} bytes at byte {offset}")
             }
+            Self::DeclaredPropertiesLimit { limit, offset } => write!(
+                f,
+                "declared properties exceed {limit} bytes at byte {offset}"
+            ),
             Self::DataRange { offset, error } => {
                 write!(f, "data range starting at document byte {offset}: {error}")
             }

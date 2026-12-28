@@ -16,6 +16,7 @@ mod buffers;
 mod end_scan;
 mod operand;
 mod places;
+mod skim;
 mod source;
 mod word;
 
