@@ -40,6 +40,11 @@ impl EventBudget {
         self.used = 0;
     }
 
+    /// What was counted since the event started.
+    pub(crate) const fn used(&self) -> usize {
+        self.used
+    }
+
     /// Count a part with `text` bytes of its own.
     #[inline]
     pub(crate) const fn charge(&mut self, text: usize) -> Result<(), Exceeded> {

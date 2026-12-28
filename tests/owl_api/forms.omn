@@ -1,0 +1,139 @@
+Prefix: owl: <http://www.w3.org/2002/07/owl#>
+Prefix: rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+Prefix: rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+Prefix: xml: <http://www.w3.org/XML/1998/namespace>
+Prefix: xsd: <http://www.w3.org/2001/XMLSchema#>
+Prefix: : <http://example.org/f>
+
+
+
+Ontology: <http://example.org/f>
+
+
+AnnotationProperty: rdfs:comment
+
+    
+AnnotationProperty: rdfs:label
+
+    
+Datatype: rdf:PlainLiteral
+
+    
+ObjectProperty: 
+    Annotations: rdfs:comment "property note"
+  <http://example.org/f#np>
+
+    
+ObjectProperty: <http://example.org/f#p>
+
+    
+ObjectProperty:  inverse (<http://example.org/f#p>)
+
+    SubPropertyOf: 
+        <http://example.org/f#q>
+    
+    EquivalentTo: 
+        <http://example.org/f#r>
+    
+    SubPropertyChain: 
+        <http://example.org/f#q> o <http://example.org/f#r>
+    
+    Characteristics: 
+        Functional
+    
+    Domain: 
+        <http://example.org/f#A>
+    
+    Range: 
+        <http://example.org/f#B>
+    
+    
+ObjectProperty: <http://example.org/f#q>
+
+    InverseOf: 
+         inverse (<http://example.org/f#r>)
+    
+    
+ObjectProperty:  inverse (<http://example.org/f#q>)
+
+    DisjointWith: 
+         inverse (<http://example.org/f#r>)
+    
+    Characteristics: 
+        Transitive
+    
+    
+ObjectProperty: <http://example.org/f#r>
+
+    EquivalentTo: 
+         inverse (<http://example.org/f#p>)
+    
+    
+ObjectProperty:  inverse (<http://example.org/f#r>)
+
+    DisjointWith: 
+         inverse (<http://example.org/f#q>)
+    
+    InverseOf: 
+        <http://example.org/f#q>
+    
+    
+DataProperty: <http://example.org/f#d>
+
+    
+DataProperty: 
+    Annotations: rdfs:label "the data property"
+  <http://example.org/f#dp>
+
+    
+Class: <http://example.org/f#A>
+
+    
+Class: <http://example.org/f#B>
+
+    
+Class: <http://example.org/f#C>
+
+    
+Class: <http://example.org/f#K2>
+
+    HasKey: 
+        
+            Annotations: rdfs:comment "key note"
+        <http://example.org/f#p>, 
+         inverse (<http://example.org/f#q>)
+    
+    
+Class: <http://example.org/f#K>
+
+    HasKey: 
+        <http://example.org/f#p>, 
+        <http://example.org/f#q>, 
+        <http://example.org/f#d>
+    
+    
+Class: 
+    Annotations: rdfs:comment "declared with a note"
+  <http://example.org/f#N>
+
+    
+Individual: 
+    Annotations: rdfs:label "the individual"
+  <http://example.org/f#i>
+
+    
+Class: <http://example.org/f#p> some <http://example.org/f#A>
+
+    SubClassOf: 
+        <http://example.org/f#B>,
+        <http://example.org/f#q> some <http://example.org/f#C>
+    
+    Class: <http://example.org/f#A>
+     and <http://example.org/f#B>
+    
+        SubClassOf: 
+            
+                Annotations: rdfs:comment "gci note"
+            <http://example.org/f#C>
+        
+        

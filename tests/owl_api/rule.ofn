@@ -1,0 +1,5 @@
+Prefix(:=<http://example.org/f#>)
+Ontology(<http://example.org/f>
+Declaration(Class(:A)) Declaration(Class(:B))
+DLSafeRule(Body(ClassAtom(:A Variable(<urn:swrl:x>))) Head(ClassAtom(:B Variable(<urn:swrl:x>))))
+)

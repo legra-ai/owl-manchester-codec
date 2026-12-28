@@ -4,7 +4,7 @@
 use rdf_winnow::owl::{ManchesterPunctuation, OwlName};
 use tokio::io::AsyncRead;
 
-use super::{Kind, Lexer, Token, Word};
+use super::{Kind, Lexer, Token, Word, WordForm};
 use crate::tokens::{FacetScope, LexFailure, Lexeme};
 use crate::{ParseError, ReadError};
 
@@ -16,6 +16,15 @@ pub(in crate::document) struct Operand {
     pub span: usize,
     pub boundary: Option<Token>,
     pub has_operand: bool,
+}
+
+/// How an operand starts.
+pub(in crate::document) struct FirstTokens {
+    start: usize,
+    /// The brackets that close those that are open. One byte per source byte
+    /// of the operand at most.
+    closers: Vec<ManchesterPunctuation>,
+    has_operand: bool,
 }
 
 /// Longer than every Manchester section keyword.
@@ -30,20 +39,40 @@ enum Step {
 }
 
 impl<R: AsyncRead + Unpin> Lexer<R> {
-    /// Read tokens up to a comma or a keyword outside any brackets, or the
-    /// end of input. Each token is lexed and validated once, here.
-    pub(in crate::document) async fn class_operand(
-        &mut self,
-        limit: usize,
-        is_keyword: impl Fn(&str) -> bool,
-    ) -> Result<Operand, ReadError> {
+    /// An operand of at most `limit` bytes starts here. Its first tokens can
+    /// be read one by one, and given to [`Self::keep`].
+    #[inline]
+    pub(in crate::document) fn start_operand(&mut self, limit: usize) -> FirstTokens {
         self.operand.clear();
         let start = self.source.offset();
         self.source.places.start_operand(start, limit);
-        // bounded: one byte per source byte of the operand, at most `limit`.
-        let mut closers = Vec::new();
+        FirstTokens {
+            start,
+            closers: Vec::new(),
+            has_operand: false,
+        }
+    }
+
+    pub(in crate::document) fn end_operand(&mut self) {
+        self.source.places.end_operand();
+    }
+
+    /// Read tokens up to a comma or a keyword outside any brackets, or the
+    /// end of input. Each token is lexed and validated once, here.
+    ///
+    /// `first` is what was read of the operand already.
+    pub(in crate::document) async fn class_operand(
+        &mut self,
+        first: FirstTokens,
+        limit: usize,
+        is_keyword: impl Fn(&str) -> bool,
+    ) -> Result<Operand, ReadError> {
+        let FirstTokens {
+            start,
+            mut closers,
+            mut has_operand,
+        } = first;
         let mut facets = FacetScope::default();
-        let mut has_operand = false;
         let boundary = loop {
             let next = match self.skip_to_buffered_token() {
                 None => self.skip_blank().await?,
@@ -129,6 +158,42 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
             boundary,
             has_operand,
         })
+    }
+
+    /// The operand starts with `first`, the tokens that were read after
+    /// [`Self::start_operand`]. They start a class expression.
+    pub(in crate::document) fn keep(&mut self, first: &[Token]) -> FirstTokens {
+        use ManchesterPunctuation::{CloseBrace, CloseParen, OpenBrace, OpenParen};
+        self.operand.clear();
+        // bounded: at most one bracket per token of `first`.
+        let mut closers = Vec::new();
+        for token in first {
+            let offset = token.offset - first[0].offset;
+            let (opened, closer) = match &token.kind {
+                Kind::FullIri(iri) => {
+                    self.operand.push(Lexeme::Full(iri.borrow()), offset);
+                    continue;
+                }
+                Kind::Word(word) => {
+                    let colon = match word.form() {
+                        WordForm::Prefixed(colon) => Some(colon),
+                        WordForm::Bare | WordForm::Blank => None,
+                    };
+                    self.operand.push_name(word, colon, offset);
+                    continue;
+                }
+                Kind::OpenGroup => (OpenParen, CloseParen),
+                Kind::OpenEnumeration => (OpenBrace, CloseBrace),
+                _ => unreachable!("a class expression starts with a name, a word or a bracket"),
+            };
+            self.operand.push(Lexeme::Punctuation(opened), offset);
+            closers.push(closer);
+        }
+        FirstTokens {
+            start: first[0].offset,
+            closers,
+            has_operand: true,
+        }
     }
 
     /// Whether `name` is a section keyword: every keyword is `Word:`.

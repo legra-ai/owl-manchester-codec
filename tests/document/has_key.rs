@@ -105,7 +105,7 @@ async fn has_key_refuses_invalid_syntax_and_does_not_emit_a_partial_key() {
     for input in [
         "Ontology: Class: <urn:C> HasKey:",
         "Ontology: Class: <urn:C> HasKey: inverse",
-        "Ontology: Class: <urn:C> HasKey: <urn:ex:knows>, <urn:ex:age>",
+        "Ontology: Class: <urn:C> HasKey: <urn:ex:knows> some",
     ] {
         let mut reader = ManchesterReader::new(input.as_bytes(), limits(64, 0))
             .with_class_expressions(class_limits(128, 8), None, property_role);

@@ -98,6 +98,20 @@ impl TokenBuffer {
         });
     }
 
+    /// Append a name that was lexed before, with the index of its colon.
+    pub(crate) fn push_name(&mut self, name: &str, colon: Option<usize>, offset: usize) {
+        let start = self.text.len();
+        self.text.push_str(name);
+        self.records.push(Record {
+            kind: colon.map_or(RecordKind::Word, |colon| {
+                RecordKind::Prefixed(start + colon)
+            }),
+            start,
+            end: self.text.len(),
+            offset,
+        });
+    }
+
     /// The token at `index`, or an end token at `end_offset`.
     pub(crate) fn get(&self, index: usize, end_offset: usize) -> Token<'_> {
         let Some(record) = self.records.get(index) else {

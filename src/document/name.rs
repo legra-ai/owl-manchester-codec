@@ -3,6 +3,7 @@ use iri_rfc3987::Iri;
 use owl_structural_model::OntologyId;
 use tokio::io::AsyncRead;
 
+use super::keyword::unread_construct;
 use super::lexer::WordForm;
 use super::{DocumentEvent, Kind, ManchesterReader, ReadError, Stage, Token, ontology_body};
 use crate::{
@@ -101,6 +102,9 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 self.full_iri(value, offset)
             }
             Kind::Word(word) if !reserved(&word) => {
+                if let Some(error) = self.unread_construct(&word, offset) {
+                    return Err(error);
+                }
                 let name = match word.form() {
                     WordForm::Bare => AbbreviatedIri::of_lexed(&word),
                     WordForm::Prefixed(colon) => AbbreviatedIri::lexed(&word, colon),
@@ -128,6 +132,32 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 expected: "Manchester IRI",
                 offset,
             }),
+        }
+    }
+
+    /// The error for `word` at `offset` if it starts a construct that this
+    /// crate does not read.
+    #[inline]
+    pub(super) fn unread_construct(&self, word: &str, offset: usize) -> Option<ReadError> {
+        let keyword = unread_construct(word.strip_suffix(':')?)?;
+        Some(self.unread_keyword(keyword, offset))
+    }
+
+    #[cold]
+    pub(super) fn unread_keyword(&self, keyword: &'static str, offset: usize) -> ReadError {
+        let declared = self.prefixes.is_declared(&keyword[..keyword.len() - 1]);
+        let keyword = keyword.to_owned();
+        if declared {
+            ReadError::AmbiguousKeyword { keyword, offset }
+        } else {
+            ReadError::Unsupported { keyword, offset }
+        }
+    }
+
+    pub(super) fn unread_token(&self, token: &Token) -> Option<ReadError> {
+        match &token.kind {
+            Kind::Word(word) => self.unread_construct(word, token.offset),
+            _ => None,
         }
     }
 

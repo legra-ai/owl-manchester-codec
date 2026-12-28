@@ -149,10 +149,15 @@ impl EventWriter {
             (
                 DocumentEvent::Axiom(axiom),
                 Stage::Imports | Stage::OntologyAnnotations | Stage::Body,
-            ) => (
-                Stage::Body,
-                Self::axiom(self.open.as_ref(), &mut renderer, axiom)?,
-            ),
+            ) => {
+                let open = self.open.as_ref();
+                let placement =
+                    Placement::of(axiom, open.map(|frame| &frame.subject)).map_err(|refusal| {
+                        refusal.into_error(axiom, self.limits, self.blank_scope.as_ref())
+                    })?;
+                let open = Self::axiom(open, &mut renderer, axiom, placement)?;
+                (Stage::Body, open)
+            }
             (DocumentEvent::End, Stage::Imports | Stage::OntologyAnnotations | Stage::Body) => {
                 (Stage::Done, None)
             }
@@ -211,8 +216,9 @@ impl EventWriter {
         open: Option<&OpenFrame>,
         renderer: &mut Renderer<'_>,
         axiom: &Axiom,
+        placement: Placement<'_>,
     ) -> Result<Option<OpenFrame>, WriteError> {
-        match Placement::of(axiom, open.map(|frame| &frame.subject))? {
+        match placement {
             Placement::Declaration(entity) => {
                 let subject = FrameSubject::Named(entity.clone());
                 subject.render_header(renderer)?;

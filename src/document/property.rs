@@ -6,8 +6,7 @@ use owl_structural_model::{
 use tokio::io::AsyncRead;
 
 use super::{
-    DocumentEvent, Kind, ManchesterReader, ReadError, Stage, Token,
-    frame::NamedSubject,
+    DocumentEvent, FrameSubject, Kind, ManchesterReader, ReadError, Stage, Token,
     operand::{AnnotatedClass, CapturedOperand},
     resolve_document_name, unannotated_list_operand,
 };
@@ -33,7 +32,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     pub(super) async fn property_description(
         &mut self,
         clause: PropertyDescriptionClause,
-        subject: Iri<String>,
+        subject: FrameSubject,
     ) -> Result<(Axiom, Option<Token>), ReadError> {
         use PropertyDescriptionClause::*;
         let (keyword, frame) = match clause {
@@ -49,7 +48,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                         offset,
                         error: ParseError::Structure(error),
                     })?;
-                let axiom = Axiom::data_property_range(subject, range);
+                let axiom = Axiom::data_property_range(subject.into_iri(), range);
                 return Ok((axiom.with_annotations(annotations), boundary));
             }
         };
@@ -60,12 +59,12 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         } = self.class_operand(keyword, Some(frame)).await?;
         let axiom = match clause {
             ObjectDomain => {
-                Axiom::object_property_domain(ObjectPropertyExpression::named(subject), description)
+                Axiom::object_property_domain(subject.into_object_property(), description)
             }
             ObjectRange => {
-                Axiom::object_property_range(ObjectPropertyExpression::named(subject), description)
+                Axiom::object_property_range(subject.into_object_property(), description)
             }
-            DataDomain => Axiom::data_property_domain(subject, description),
+            DataDomain => Axiom::data_property_domain(subject.into_iri(), description),
             DataRange => unreachable!("data property ranges use the data range grammar"),
         };
         Ok((axiom.with_annotations(annotations), boundary))
@@ -74,7 +73,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     pub(super) async fn property_relation(
         &mut self,
         relation: PropertyRelation,
-        entity: NamedSubject,
+        entity: FrameSubject,
     ) -> Result<Axiom, ReadError> {
         let (annotations, token) = self.annotated_token("property operand").await?;
         Ok(self
@@ -86,18 +85,18 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     async fn unannotated_property_relation(
         &mut self,
         relation: PropertyRelation,
-        entity: NamedSubject,
+        entity: FrameSubject,
         token: Token,
     ) -> Result<Axiom, ReadError> {
         use PropertyRelation::*;
-        if entity.kind == EntityKind::DataProperty {
+        if entity.kind() == EntityKind::DataProperty {
             if matches!(&token.kind, Kind::Word(word) if word == "inverse") {
                 return Err(ReadError::Syntax {
                     expected: "named data property",
                     offset: token.offset,
                 });
             }
-            let subject = entity.iri;
+            let subject = entity.into_iri();
             let operand = self.resolve_iri(token)?;
             return Ok(match relation {
                 SubPropertyOf => Axiom::sub_data_property_of(subject, operand),
@@ -108,7 +107,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 InverseOf => unreachable!("InverseOf is an object property clause"),
             });
         }
-        let subject = ObjectPropertyExpression::named(entity.iri);
+        let subject = entity.into_object_property();
         let operand = self.object_property_operand(token).await?;
         Ok(match relation {
             SubPropertyOf => Axiom::sub_object_property_of(
@@ -125,7 +124,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
 
     pub(super) async fn property_characteristic(
         &mut self,
-        entity: NamedSubject,
+        entity: FrameSubject,
     ) -> Result<(Axiom, Option<Token>), ReadError> {
         let (annotations, token) = self.annotated_token("property characteristic").await?;
         let (axiom, boundary) = self.characteristic(entity, token).await?;
@@ -134,10 +133,10 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
 
     async fn characteristic(
         &mut self,
-        entity: NamedSubject,
+        entity: FrameSubject,
         token: Token,
     ) -> Result<(Axiom, Option<Token>), ReadError> {
-        let expected = if entity.kind == EntityKind::DataProperty {
+        let expected = if entity.kind() == EntityKind::DataProperty {
             "Functional data property characteristic"
         } else {
             "object property characteristic"
@@ -148,7 +147,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 offset: token.offset,
             });
         };
-        if entity.kind == EntityKind::DataProperty {
+        if entity.kind() == EntityKind::DataProperty {
             if word != "Functional" {
                 return Err(ReadError::Syntax {
                     expected,
@@ -166,9 +165,9 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                     offset,
                 });
             }
-            return Ok((Axiom::functional_data_property(entity.iri), boundary));
+            return Ok((Axiom::functional_data_property(entity.into_iri()), boundary));
         }
-        let property = ObjectPropertyExpression::named(entity.iri);
+        let property = entity.into_object_property();
         let axiom = match word.as_str() {
             "Functional" => Axiom::functional_object_property(property),
             "InverseFunctional" => Axiom::inverse_functional_object_property(property),
@@ -189,7 +188,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
 
     pub(super) async fn property_chain(
         &mut self,
-        property: Iri<String>,
+        property: ObjectPropertyExpression,
         offset: usize,
     ) -> Result<DocumentEvent, ReadError> {
         let limit = self.axiom_operand_limit.get();
@@ -234,11 +233,8 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         let chain = ObjectPropertyChain::try_new(members)
             .expect("checked chain has at least two source members");
         Ok(DocumentEvent::Axiom(Box::new(
-            Axiom::sub_object_property_of(
-                SubObjectPropertyExpression::Chain(chain),
-                ObjectPropertyExpression::named(property),
-            )
-            .with_annotations(axiom_annotations),
+            Axiom::sub_object_property_of(SubObjectPropertyExpression::Chain(chain), property)
+                .with_annotations(axiom_annotations),
         )))
     }
 

@@ -16,6 +16,8 @@ mod clause;
 mod commented;
 mod declared;
 use clause::unannotated_list_operand;
+mod deviation;
+pub use deviation::{Deviation, GrammarDeviation};
 mod error;
 pub use error::ReadError;
 mod failure;
@@ -27,7 +29,7 @@ mod individual;
 use individual::IndividualRelation;
 mod key;
 use key::KeyProperty;
-mod keyword;
+pub(crate) mod keyword;
 use keyword::{entity_kind, frame_clause, ontology_body};
 mod name;
 use name::resolve_document_name;
@@ -38,6 +40,7 @@ use property::{PropertyDescriptionClause, PropertyRelation};
 mod lexer;
 use lexer::{Kind, Lexer, Token};
 mod operand;
+mod subject;
 use operand::AnnotatedClass;
 
 /// Resource bounds for the Manchester document reader.
@@ -90,6 +93,8 @@ pub struct ManchesterReader<R> {
     stage: Stage,
     stopped: bool,
     class_expressions: Option<ClassExpressions>,
+    /// Set to read the forms of the OWL API too.
+    on_deviation: Option<Box<deviation::OnDeviation>>,
     blank_scope: Option<Iri<String>>,
     axiom_operand_limit: NonZeroUsize,
     annotation_depth: usize,
