@@ -2,6 +2,8 @@ name: Competitor watch
 
 # Weekly: run the comparison benchmark against the competitor crates and open
 # an issue when any competitor beats this crate by the configured metric.
+# Dependabot keeps the competitors, which are development dependencies, at
+# their latest releases.
 
 on:
   schedule:
@@ -29,7 +31,6 @@ defaults:
 
 env:
   BENCH: comparison
-  COMPETITORS: horned-owl horned-pest tree-sitter-owl-ms
   METRIC: ${{ inputs.metric || 'both' }}
   RUNS: '3'
 
@@ -44,17 +45,16 @@ jobs:
         with:
           toolchain: 1.99.1
           rustflags: -D warnings
-      - name: Update competitors to their latest compatible releases
+      - name: List the measured versions
         run: |
-          for crate in $COMPETITORS; do
-            cargo update --package "$crate" || { echo "::error::cargo update $crate failed"; exit 1; }
-          done
-          cargo tree --edges dev --depth 1 || exit $?
+          cargo tree --locked --edges dev --depth 1 --prefix none > "$RUNNER_TEMP/versions.txt" \
+            || { echo "::error::cannot list the versions"; exit 1; }
+          cat "$RUNNER_TEMP/versions.txt"
       - name: Run the benchmark
         run: |
           mkdir -p "$RUNNER_TEMP/results" || exit $?
           for run in $(seq 1 "$RUNS"); do
-            BENCH_RESULTS="$RUNNER_TEMP/results/run-$run.tsv" cargo bench --bench "$BENCH" \
+            BENCH_RESULTS="$RUNNER_TEMP/results/run-$run.tsv" cargo bench --locked --bench "$BENCH" \
               || { echo "::error::benchmark run $run failed"; exit 1; }
           done
       - name: Judge the results
@@ -63,6 +63,7 @@ jobs:
           python3 scripts/competitor_watch.py "$RUNNER_TEMP"/results/run-*.tsv \
             --metric "$METRIC" --report "$RUNNER_TEMP/report.md"
           status=$?
+          { printf '\nMeasured versions:\n\n```\n'; cat "$RUNNER_TEMP/versions.txt"; printf '```\n'; } >> "$RUNNER_TEMP/report.md" || exit 1
           cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true # no report on status 2
           echo "status=$status" >> "$GITHUB_OUTPUT" || exit $?
           if (( status > 1 )); then
