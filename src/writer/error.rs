@@ -52,11 +52,13 @@ impl fmt::Display for WriteError {
     }
 }
 
+/// The text contains that of the error below it, so `source` goes on with the
+/// source of that error: a printed chain has each reason once.
 impl std::error::Error for WriteError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Io(error) => Some(error),
-            Self::Render(error) => Some(error),
+            Self::Io(error) => error.source(),
+            Self::Render(error) => error.source(),
             _ => None,
         }
     }

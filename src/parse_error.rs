@@ -71,52 +71,60 @@ impl ParseError {
 
 impl fmt::Display for ParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InputLimit { limit } => write!(f, "expression exceeds {limit} bytes"),
-            Self::IriLimit { limit, offset } => {
-                write!(f, "IRI at byte {offset} exceeds {limit} bytes")
-            }
-            Self::InvalidDepth => {
-                write!(f, "nesting limit must be at most {}", Limits::MAX_DEPTH)
-            }
-            Self::DepthLimit { limit, offset } => write!(
-                f,
-                "expression exceeds nesting limit {limit} at byte {offset}"
-            ),
-            Self::Syntax { expected, offset } => write!(f, "expected {expected} at byte {offset}"),
-            Self::Unsupported { offset } => {
-                write!(f, "unsupported Manchester construct at byte {offset}")
-            }
-            Self::Unresolved { role, offset } => {
-                write!(f, "unresolved {role:?} name at byte {offset}")
-            }
-            Self::AmbiguousProperty { offset } => {
-                write!(
-                    f,
-                    "both object and data property roles confirmed at byte {offset}"
-                )
-            }
-            Self::UnresolvedProperty { offset } => {
-                write!(f, "unresolved object or data property at byte {offset}")
-            }
-            Self::ResolutionMismatch { offset } => {
-                write!(f, "resolver changed a fixed IRI at byte {offset}")
-            }
-            Self::ExpandedLimit { limit, offset } => {
-                write!(
-                    f,
-                    "expression exceeds {limit} bytes once names are resolved, at byte {offset}"
-                )
-            }
-            Self::Structure(error) => error.fmt(f),
+        self.reason().fmt(f)?;
+        match self.offset() {
+            Some(offset) => write!(f, " at byte {offset}"),
+            None => Ok(()),
         }
     }
 }
 
+/// The text of an error without its place, for an error that names a place in
+/// a larger document.
+pub(crate) struct Reason<'a>(&'a ParseError);
+
+impl ParseError {
+    pub(crate) const fn reason(&self) -> Reason<'_> {
+        Reason(self)
+    }
+}
+
+impl fmt::Display for Reason<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            ParseError::InputLimit { limit } => write!(f, "expression exceeds {limit} bytes"),
+            ParseError::IriLimit { limit, .. } => write!(f, "IRI exceeds {limit} bytes"),
+            ParseError::InvalidDepth => {
+                write!(f, "nesting limit must be at most {}", Limits::MAX_DEPTH)
+            }
+            ParseError::DepthLimit { limit, .. } => {
+                write!(f, "expression exceeds nesting limit {limit}")
+            }
+            ParseError::Syntax { expected, .. } => write!(f, "expected {expected}"),
+            ParseError::Unsupported { .. } => f.write_str("unsupported Manchester construct"),
+            ParseError::Unresolved { role, .. } => write!(f, "unresolved {role:?} name"),
+            ParseError::AmbiguousProperty { .. } => {
+                f.write_str("both object and data property roles confirmed")
+            }
+            ParseError::UnresolvedProperty { .. } => {
+                f.write_str("unresolved object or data property")
+            }
+            ParseError::ResolutionMismatch { .. } => f.write_str("resolver changed a fixed IRI"),
+            ParseError::ExpandedLimit { limit, .. } => write!(
+                f,
+                "expression exceeds {limit} bytes once names are resolved"
+            ),
+            ParseError::Structure(error) => error.fmt(f),
+        }
+    }
+}
+
+/// The text contains that of the error below it, so `source` goes on with the
+/// source of that error: a printed chain has each reason once.
 impl std::error::Error for ParseError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Structure(error) => Some(error),
+            Self::Structure(error) => error.source(),
             _ => None,
         }
     }

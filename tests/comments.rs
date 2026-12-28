@@ -180,13 +180,13 @@ async fn comments_that_are_held_are_limited() {
     let ReadError::CommentLimit {
         limit: 1000,
         offset,
-    } = error
+    } = error.error
     else {
         panic!("{error}");
     };
     let position = DocumentPosition::START.after(&document.as_bytes()[..offset]);
     assert!(offset < 1000 && document[offset..].starts_with('#'));
-    assert_eq!(endless.error_position(), Some(position));
+    assert_eq!(error.position, Some(position));
 
     // Taking them makes room.
     let document = format!("Ontology: {}", "Class: <urn:A> # comment\n".repeat(1000));

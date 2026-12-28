@@ -6,7 +6,7 @@ use iri_rfc3987::Iri;
 use owl_structural_model::{BuiltInEntity, DeclarationFacts, Entity, EntityKind, VocabularyTerm};
 use tokio::io::AsyncRead;
 
-use super::{Kind, ManchesterReader, ReadError, Stage, Token, entity_kind};
+use super::{Kind, ManchesterReader, ReadError, ReadFailure, Stage, Token, entity_kind};
 use crate::{
     Limits, NameRole,
     event_budget::{EventBudget, Exceeded},
@@ -61,9 +61,9 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     pub async fn declared_properties(
         &mut self,
         held_bytes: NonZeroUsize,
-    ) -> Result<DeclarationFacts, ReadError> {
+    ) -> Result<DeclarationFacts, ReadFailure> {
         if self.stopped {
-            return Err(ReadError::Stopped);
+            return Err(ReadFailure::STOPPED);
         }
         self.stopped = true;
         match self.collect_properties(held_bytes.get()).await {
@@ -73,10 +73,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 self.stage = Stage::Done;
                 Ok(declared)
             }
-            Err(error) => {
-                self.failed_at = error.offset().map(|offset| self.lexer.position(offset));
-                Err(error)
-            }
+            Err(error) => Err(self.failure(error)),
         }
     }
 

@@ -9,7 +9,8 @@ use std::task::{Context, Poll, Waker};
 
 use outcome::{EVERYTHING, configured, iri, outcome, reader, size};
 use owl_manchester_codec::{
-    DocumentEvent, DocumentLimits, ManchesterWriter, ReadError, RenderLimits, WriteError,
+    DocumentEvent, DocumentLimits, ManchesterWriter, ReadError, ReadFailure, RenderLimits,
+    WriteError,
 };
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
@@ -71,8 +72,13 @@ fn read_with_one_drop(piece: usize, pending: usize) -> (Vec<DocumentEvent>, bool
             Poll::Pending => {
                 for _ in 0..2 {
                     let next = poll(reader.next_event());
-                    assert!(matches!(next, Poll::Ready(Err(ReadError::Stopped))));
-                    assert_eq!(reader.error_position(), None);
+                    assert!(matches!(
+                        next,
+                        Poll::Ready(Err(ReadFailure {
+                            error: ReadError::Stopped,
+                            position: None
+                        }))
+                    ));
                 }
                 return (events, true);
             }

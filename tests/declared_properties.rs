@@ -10,6 +10,7 @@ use std::task::{Context, Poll, Waker};
 use outcome::{EVERYTHING, Pieces, expression_limits, iri, size};
 use owl_manchester_codec::{
     DeclarationFacts, DocumentEvent, DocumentLimits, ManchesterReader, MemoryBudget, ReadError,
+    ReadFailure,
 };
 use owl_structural_model::{Axiom, EntityKind};
 use tokio::io::{AsyncRead, ReadBuf};
@@ -72,7 +73,10 @@ async fn a_property_can_be_declared_after_its_use() {
             Err(error) => break error,
         }
     };
-    assert!(matches!(error, ReadError::Unsupported { .. }), "{error:?}");
+    assert!(
+        matches!(error.error, ReadError::Unsupported { .. }),
+        "{error:?}"
+    );
     assert_eq!(count(document, first).await, 14);
 }
 
@@ -199,10 +203,15 @@ async fn errors_are_those_of_the_reader() {
             format!("{expected:?}"),
             "{document}"
         );
-        assert!(first.error_position().is_some());
-        assert_eq!(first.error_position(), reader.error_position());
+        assert!(failure.position.is_some(), "{document}");
         let again = first.declared_properties(size(HELD)).await;
-        assert!(matches!(again, Err(ReadError::Stopped)));
+        assert!(matches!(
+            again,
+            Err(ReadFailure {
+                error: ReadError::Stopped,
+                ..
+            })
+        ));
     }
 }
 
@@ -221,11 +230,11 @@ async fn what_is_held_has_a_limit() {
         .unwrap_err();
     let offset = document.rfind('q').unwrap();
     assert!(
-        matches!(error, ReadError::DeclaredPropertiesLimit { limit, offset: at }
+        matches!(error.error, ReadError::DeclaredPropertiesLimit { limit, offset: at }
             if limit == held - 1 && at == offset),
         "{error:?}"
     );
-    assert_eq!(reader.error_position().unwrap().line().get(), 6);
+    assert_eq!(error.position.unwrap().line().get(), 6);
 }
 
 /// Pending once, before the second read.
@@ -259,5 +268,11 @@ async fn a_dropped_pass_stops_the_reader() {
         let mut context = Context::from_waker(Waker::noop());
         assert!(pass.poll(&mut context).is_pending());
     }
-    assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadFailure {
+            error: ReadError::Stopped,
+            ..
+        })
+    ));
 }

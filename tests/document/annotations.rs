@@ -1,6 +1,6 @@
 use std::{future::poll_fn, task::Poll};
 
-use owl_manchester_codec::{DocumentEvent, ManchesterReader, ReadError};
+use owl_manchester_codec::{DocumentEvent, ManchesterReader, ReadError, ReadFailure};
 use tokio::io::{AsyncWriteExt, duplex};
 
 use super::common::{iri, limits};
@@ -102,9 +102,18 @@ async fn delivers_one_annotation_before_reading_the_next_item() {
     writer.shutdown().await.unwrap();
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadError::Syntax { .. })
+        Err(ReadFailure {
+            error: ReadError::Syntax { .. },
+            ..
+        })
     ));
-    assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadFailure {
+            error: ReadError::Stopped,
+            ..
+        })
+    ));
 }
 
 #[tokio::test]
@@ -126,10 +135,22 @@ async fn refuses_bad_annotation_suffixes_and_late_imports() {
             Ok(Some(DocumentEvent::Ontology(_)))
         ));
         assert!(
-            matches!(reader.next_event().await, Err(ReadError::Syntax { .. })),
+            matches!(
+                reader.next_event().await,
+                Err(ReadFailure {
+                    error: ReadError::Syntax { .. },
+                    ..
+                })
+            ),
             "{input}"
         );
-        assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+        assert!(matches!(
+            reader.next_event().await,
+            Err(ReadFailure {
+                error: ReadError::Stopped,
+                ..
+            })
+        ));
     }
     {
         let input = "Ontology: Annotations: <urn:p> _:a";
@@ -141,7 +162,10 @@ async fn refuses_bad_annotation_suffixes_and_late_imports() {
         assert!(
             matches!(
                 reader.next_event().await,
-                Err(ReadError::Unsupported { .. })
+                Err(ReadFailure {
+                    error: ReadError::Unsupported { .. },
+                    ..
+                })
             ),
             "{input}"
         );
@@ -160,7 +184,10 @@ async fn bounds_annotation_payload_and_implicit_datatype_expansion() {
     ));
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadError::TokenLimit { limit: 12, .. })
+        Err(ReadFailure {
+            error: ReadError::TokenLimit { limit: 12, .. },
+            ..
+        })
     ));
 
     let mut reader = ManchesterReader::new(
@@ -173,7 +200,10 @@ async fn bounds_annotation_payload_and_implicit_datatype_expansion() {
     ));
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadError::TokenLimit { limit: 20, .. })
+        Err(ReadFailure {
+            error: ReadError::TokenLimit { limit: 20, .. },
+            ..
+        })
     ));
 }
 
@@ -284,7 +314,10 @@ async fn streams_frame_annotations_and_refuses_unsupported_or_malformed_lists() 
     writer.shutdown().await.unwrap();
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadError::Syntax { .. })
+        Err(ReadFailure {
+            error: ReadError::Syntax { .. },
+            ..
+        })
     ));
 
     for input in ["Ontology: Class: <urn:p> HasKey: <urn:q>"] {
@@ -300,11 +333,20 @@ async fn streams_frame_annotations_and_refuses_unsupported_or_malformed_lists() 
         assert!(
             matches!(
                 reader.next_event().await,
-                Err(ReadError::Unsupported { .. })
+                Err(ReadFailure {
+                    error: ReadError::Unsupported { .. },
+                    ..
+                })
             ),
             "{input}"
         );
-        assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+        assert!(matches!(
+            reader.next_event().await,
+            Err(ReadFailure {
+                error: ReadError::Stopped,
+                ..
+            })
+        ));
     }
 
     let mut reader = ManchesterReader::new(
@@ -321,6 +363,9 @@ async fn streams_frame_annotations_and_refuses_unsupported_or_malformed_lists() 
     ));
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadError::Syntax { .. })
+        Err(ReadFailure {
+            error: ReadError::Syntax { .. },
+            ..
+        })
     ));
 }

@@ -1,6 +1,6 @@
 use std::{future::poll_fn, num::NonZeroUsize, task::Poll};
 
-use owl_manchester_codec::{DocumentEvent, ManchesterReader, ReadError};
+use owl_manchester_codec::{DocumentEvent, ManchesterReader, ReadError, ReadFailure};
 use tokio::io::{AsyncWriteExt, duplex};
 
 use super::common::{class_limits, iri, limits, property_role};
@@ -144,11 +144,20 @@ async fn refuses_unfinished_annotated_and_unconfigured_property_operands() {
         assert!(
             matches!(
                 reader.next_event().await,
-                Err(ReadError::Unsupported { .. })
+                Err(ReadFailure {
+                    error: ReadError::Unsupported { .. },
+                    ..
+                })
             ),
             "{input}"
         );
-        assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+        assert!(matches!(
+            reader.next_event().await,
+            Err(ReadFailure {
+                error: ReadError::Stopped,
+                ..
+            })
+        ));
     }
     let input = "Ontology: DataProperty: <urn:p> Range: integer or";
     let mut reader = ManchesterReader::new(input.as_bytes(), limits(64, 0)).with_class_expressions(
@@ -166,9 +175,18 @@ async fn refuses_unfinished_annotated_and_unconfigured_property_operands() {
     ));
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadError::DataRange { .. })
+        Err(ReadFailure {
+            error: ReadError::DataRange { .. },
+            ..
+        })
     ));
-    assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadFailure {
+            error: ReadError::Stopped,
+            ..
+        })
+    ));
 }
 
 #[tokio::test]
@@ -315,10 +333,22 @@ async fn refuses_partial_chains_annotated_relations_and_invalid_characteristics(
             Ok(Some(DocumentEvent::Axiom(_)))
         ));
         assert!(
-            matches!(reader.next_event().await, Err(ReadError::Syntax { .. })),
+            matches!(
+                reader.next_event().await,
+                Err(ReadFailure {
+                    error: ReadError::Syntax { .. },
+                    ..
+                })
+            ),
             "{input}"
         );
-        assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+        assert!(matches!(
+            reader.next_event().await,
+            Err(ReadFailure {
+                error: ReadError::Stopped,
+                ..
+            })
+        ));
     }
     let input = b"Ontology: ObjectProperty: <urn:p> SubPropertyChain: <urn:a> o <urn:b> o <urn:c>";
     let mut reader = ManchesterReader::new(input.as_slice(), limits(64, 0))
@@ -333,6 +363,9 @@ async fn refuses_partial_chains_annotated_relations_and_invalid_characteristics(
     ));
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadError::AxiomOperandLimit { limit: 2, .. })
+        Err(ReadFailure {
+            error: ReadError::AxiomOperandLimit { limit: 2, .. },
+            ..
+        })
     ));
 }

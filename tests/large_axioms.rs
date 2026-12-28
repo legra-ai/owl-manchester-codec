@@ -7,7 +7,7 @@ use std::num::NonZeroUsize;
 
 use owl_manchester_codec::{
     DocumentEvent, Limits, ManchesterReader, ManchesterWriter, Name, NameRole, ReadError,
-    RenderError, RenderLimits, WriteError, parse_class_expression, parse_data_range,
+    ReadFailure, RenderError, RenderLimits, WriteError, parse_class_expression, parse_data_range,
     render_class_expression, render_data_range,
 };
 use support::document_limits;
@@ -34,7 +34,7 @@ fn render_limits(depth: usize) -> RenderLimits {
 
 async fn read<R: tokio::io::AsyncRead + Unpin>(
     mut reader: ManchesterReader<R>,
-) -> Result<Vec<DocumentEvent>, ReadError> {
+) -> Result<Vec<DocumentEvent>, ReadFailure> {
     let mut events = Vec::new();
     while let Some(event) = reader.next_event().await? {
         events.push(event);
@@ -129,7 +129,9 @@ async fn annotations_nest_as_deep_as_they_are_told() {
         };
         let events = read(document(deepest)).await.unwrap();
         let error = read(document(deepest + 1)).await.unwrap_err();
-        assert!(matches!(error, ReadError::AnnotationDepthLimit { limit, .. } if limit == deepest));
+        assert!(
+            matches!(error.error, ReadError::AnnotationDepthLimit { limit, .. } if limit == deepest)
+        );
 
         for (depth, fits) in [(deepest, true), (deepest - 1, false)] {
             let mut writer = ManchesterWriter::new(Vec::new(), render_limits(32))

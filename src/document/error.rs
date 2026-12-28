@@ -3,6 +3,9 @@ use std::{fmt, io};
 use crate::ParseError;
 
 /// Manchester syntax, support, resource, or source failure.
+///
+/// Its text has no place: [`ReadFailure`](crate::ReadFailure), in which the
+/// reader returns it, names the line and the byte.
 #[derive(Debug)]
 pub enum ReadError {
     Io(io::Error),
@@ -140,83 +143,52 @@ impl fmt::Display for ReadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(error) => write!(f, "Manchester input failed: {error}"),
-            Self::Syntax { expected, offset } => write!(f, "expected {expected} at byte {offset}"),
-            Self::Unsupported { keyword, offset } => {
-                write!(
-                    f,
-                    "unsupported Manchester production {keyword:?} at byte {offset}"
-                )
+            Self::Syntax { expected, .. } => write!(f, "expected {expected}"),
+            Self::Unsupported { keyword, .. } => {
+                write!(f, "unsupported Manchester production {keyword:?}")
             }
-            Self::Utf8 { offset } => write!(f, "invalid UTF-8 in token at byte {offset}"),
-            Self::TokenLimit { limit, offset } => {
-                write!(
-                    f,
-                    "token or expanded IRI at byte {offset} exceeds {limit} bytes"
-                )
+            Self::Utf8 { .. } => f.write_str("invalid UTF-8 in token"),
+            Self::TokenLimit { limit, .. } => {
+                write!(f, "token or expanded IRI exceeds {limit} bytes")
             }
-            Self::PrefixLimit { limit, offset } => {
-                write!(
-                    f,
-                    "prefix at byte {offset} exceeds the {limit}-declaration limit"
-                )
+            Self::PrefixLimit { limit, .. } => {
+                write!(f, "prefix exceeds the {limit}-declaration limit")
             }
-            Self::PrefixDeclaration { offset } => {
-                write!(
-                    f,
-                    "invalid, duplicate, or conflicting prefix declaration at byte {offset}"
-                )
+            Self::PrefixDeclaration { .. } => {
+                f.write_str("invalid, duplicate, or conflicting prefix declaration")
             }
-            Self::UnknownPrefix { name, offset } => {
-                write!(f, "undeclared prefix {name:?} at byte {offset}")
+            Self::UnknownPrefix { name, .. } => write!(f, "undeclared prefix {name:?}"),
+            Self::AmbiguousPropertyRole { .. } => {
+                f.write_str("both object and data roles confirmed for property")
             }
-            Self::AmbiguousPropertyRole { offset } => {
-                write!(
-                    f,
-                    "both object and data roles confirmed for property at byte {offset}"
-                )
+            Self::UnresolvedPropertyRole { .. } => f.write_str("unresolved property role"),
+            Self::AnnotationDepthLimit { limit, .. } => {
+                write!(f, "annotation exceeds {limit} nesting levels")
             }
-            Self::UnresolvedPropertyRole { offset } => {
-                write!(f, "unresolved property role at byte {offset}")
+            Self::AxiomOperandLimit { limit, .. } => {
+                write!(f, "construct exceeds {limit} operands")
             }
-            Self::AnnotationDepthLimit { limit, offset } => {
-                write!(
-                    f,
-                    "annotation at byte {offset} exceeds {limit} nesting levels"
-                )
+            Self::CommentLimit { limit, .. } => {
+                write!(f, "comments that are held exceed {limit} bytes")
             }
-            Self::AxiomOperandLimit { limit, offset } => {
-                write!(f, "construct at byte {offset} exceeds {limit} operands")
+            Self::EventLimit { limit, .. } => write!(f, "event exceeds {limit} bytes"),
+            Self::DeclaredPropertiesLimit { limit, .. } => {
+                write!(f, "declared properties exceed {limit} bytes")
             }
-            Self::CommentLimit { limit, offset } => write!(
-                f,
-                "comments that are held exceed {limit} bytes at byte {offset}"
-            ),
-            Self::EventLimit { limit, offset } => {
-                write!(f, "event exceeds {limit} bytes at byte {offset}")
-            }
-            Self::DeclaredPropertiesLimit { limit, offset } => write!(
-                f,
-                "declared properties exceed {limit} bytes at byte {offset}"
-            ),
-            Self::DataRange { offset, error } => {
-                write!(f, "data range starting at document byte {offset}: {error}")
-            }
-            Self::ClassExpression { offset, error } => {
-                write!(
-                    f,
-                    "class operand starting at document byte {offset}: {error}"
-                )
-            }
+            Self::DataRange { error, .. } => write!(f, "data range: {}", error.reason()),
+            Self::ClassExpression { error, .. } => write!(f, "class operand: {}", error.reason()),
             Self::Stopped => f.write_str("reader stopped after a failed or cancelled event"),
         }
     }
 }
 
+/// The text contains that of the error below it, so `source` goes on with the
+/// source of that error: a printed chain has each reason once.
 impl std::error::Error for ReadError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Io(error) => Some(error),
-            Self::ClassExpression { error, .. } | Self::DataRange { error, .. } => Some(error),
+            Self::Io(error) => error.source(),
+            Self::ClassExpression { error, .. } | Self::DataRange { error, .. } => error.source(),
             _ => None,
         }
     }

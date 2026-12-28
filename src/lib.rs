@@ -20,7 +20,9 @@ pub(crate) use class_expression::parse_class_tokens;
 pub use class_expression::{parse_class_expression, parse_class_expression_with_scope};
 pub use data_range::parse_data_range;
 pub(crate) use data_range::parse_data_range_tokens;
-pub use document::{DocumentEvent, DocumentLimits, ManchesterReader, ReadError, ReaderBuffers};
+pub use document::{
+    DocumentEvent, DocumentLimits, ManchesterReader, ReadError, ReadFailure, ReaderBuffers,
+};
 pub use limits::Limits;
 pub use memory_budget::reader::{MemoryBudget, MemoryBudgetError};
 pub use name::{Name, NameRole};

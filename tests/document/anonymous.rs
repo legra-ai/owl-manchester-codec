@@ -1,6 +1,6 @@
 use std::{future::poll_fn, task::Poll};
 
-use owl_manchester_codec::{DocumentEvent, ManchesterReader, ReadError};
+use owl_manchester_codec::{DocumentEvent, ManchesterReader, ReadError, ReadFailure};
 use tokio::io::{AsyncWriteExt, duplex};
 
 use super::common::{class_limits, iri, limits, property_role};
@@ -52,7 +52,7 @@ async fn anonymous_annotation_targets_require_valid_bounded_identity() {
     reader.next_event().await.unwrap();
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadError::Unsupported { keyword, .. }) if keyword == "anonymous annotation value"
+        Err(ReadFailure { error: ReadError::Unsupported { keyword, .. }, .. }) if keyword == "anonymous annotation value"
     ));
 
     let invalid = b"Ontology: Annotations: rdfs:seeAlso _:bad.";
@@ -61,8 +61,11 @@ async fn anonymous_annotation_targets_require_valid_bounded_identity() {
     reader.next_event().await.unwrap();
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadError::Syntax {
-            expected: "anonymous individual label",
+        Err(ReadFailure {
+            error: ReadError::Syntax {
+                expected: "anonymous individual label",
+                ..
+            },
             ..
         })
     ));
@@ -72,7 +75,10 @@ async fn anonymous_annotation_targets_require_valid_bounded_identity() {
     reader.next_event().await.unwrap();
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadError::TokenLimit { limit: 64, .. })
+        Err(ReadFailure {
+            error: ReadError::TokenLimit { limit: 64, .. },
+            ..
+        })
     ));
 }
 
@@ -284,7 +290,16 @@ async fn empty_anonymous_frame_cannot_reopen_ontology_imports() {
     ));
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadError::Syntax { .. })
+        Err(ReadFailure {
+            error: ReadError::Syntax { .. },
+            ..
+        })
     ));
-    assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadFailure {
+            error: ReadError::Stopped,
+            ..
+        })
+    ));
 }

@@ -10,7 +10,7 @@ use std::task::{Context, Poll};
 use iri_rfc3987::Iri;
 use owl_manchester_codec::{
     DocumentEvent, DocumentLimits, DocumentPosition, Limits, ManchesterReader, MemoryBudget,
-    NameRole, ReadError,
+    NameRole, ReadError, ReadFailure,
 };
 use tokio::io::{AsyncRead, ReadBuf};
 
@@ -96,7 +96,6 @@ pub fn reader(
 pub async fn outcome<R: AsyncRead + Unpin + Send>(mut reader: ManchesterReader<R>) -> Outcome {
     let mut events = Vec::new();
     loop {
-        assert_eq!(reader.error_position(), None);
         match reader.next_event().await {
             Ok(Some(event)) => events.push(event),
             Ok(None) => {
@@ -105,11 +104,22 @@ pub async fn outcome<R: AsyncRead + Unpin + Send>(mut reader: ManchesterReader<R
                     failure: None,
                 };
             }
-            Err(error) => {
-                let position = reader.error_position().expect("a place in the document");
-                assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
-                assert_eq!(reader.error_position(), Some(position));
-                let failure = Some((format!("{error:?}"), position));
+            Err(failure) => {
+                let position = failure.position.expect("a place in the document");
+                let line = position.line();
+                assert!(
+                    failure
+                        .to_string()
+                        .starts_with(&format!("line {line}, byte "))
+                );
+                assert!(matches!(
+                    reader.next_event().await,
+                    Err(ReadFailure {
+                        error: ReadError::Stopped,
+                        position: None,
+                    })
+                ));
+                let failure = Some((format!("{:?}", failure.error), position));
                 return Outcome { events, failure };
             }
         }

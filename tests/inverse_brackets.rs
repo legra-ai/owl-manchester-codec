@@ -5,7 +5,7 @@ use std::num::NonZeroUsize;
 use iri_rfc3987::Iri;
 use owl_manchester_codec::{
     DocumentEvent, DocumentLimits, Limits, ManchesterReader, Name, NameRole, ParseError, ReadError,
-    parse_class_expression,
+    ReadFailure, parse_class_expression,
 };
 use owl_structural_model::ClassExpression;
 
@@ -29,7 +29,7 @@ fn parse(text: &str) -> Result<ClassExpression, ParseError> {
     })
 }
 
-async fn read(document: &str) -> Result<Vec<DocumentEvent>, ReadError> {
+async fn read(document: &str) -> Result<Vec<DocumentEvent>, ReadFailure> {
     let document_limits = DocumentLimits {
         token_bytes: NonZeroUsize::new(256).unwrap(),
         prefixes: 1,
@@ -115,7 +115,7 @@ async fn brackets_without_a_property_or_an_end_are_refused() {
         .await
         .unwrap_err();
     assert!(
-        matches!(error, ReadError::Syntax { expected: "closing parenthesis", offset }
+        matches!(error.error, ReadError::Syntax { expected: "closing parenthesis", offset }
             if offset == start.len() + 17),
         "{error:?}"
     );

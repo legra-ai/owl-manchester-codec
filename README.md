@@ -140,7 +140,7 @@ resolver. For a document that is not known yet,
 ```rust
 use std::num::NonZeroUsize;
 
-use owl_manchester_codec::{DocumentLimits, Limits, ManchesterReader, ReadError};
+use owl_manchester_codec::{DocumentLimits, Limits, ManchesterReader, ReadFailure};
 use tokio::io::AsyncRead;
 
 /// `first` and `second` give the same document.
@@ -150,7 +150,7 @@ async fn whole_document<R: AsyncRead + Unpin>(
     limits: DocumentLimits,
     expressions: Limits,
     held_bytes: NonZeroUsize,
-) -> Result<ManchesterReader<R>, ReadError> {
+) -> Result<ManchesterReader<R>, ReadFailure> {
     let declared = ManchesterReader::new(first, limits)
         .declared_properties(held_bytes)
         .await?;
@@ -240,11 +240,11 @@ also when it failed or was abandoned; settings start at their defaults.
 
 ```rust
 use owl_manchester_codec::{
-    DocumentEvent, DocumentLimits, ManchesterReader, ReadError, ReaderBuffers,
+    DocumentEvent, DocumentLimits, ManchesterReader, ReadFailure, ReaderBuffers,
 };
 use tokio::fs::File;
 
-async fn count_axioms(files: Vec<File>, limits: DocumentLimits) -> Result<usize, ReadError> {
+async fn count_axioms(files: Vec<File>, limits: DocumentLimits) -> Result<usize, ReadFailure> {
     let mut buffers = ReaderBuffers::new();
     let mut axioms = 0;
     for file in files {
@@ -281,10 +281,10 @@ come with the next event.
 use std::num::NonZeroUsize;
 
 use owl_manchester_codec::{
-    CommentPlace, DocumentLimits, EventNumber, ManchesterReader, ReadError,
+    CommentPlace, DocumentLimits, EventNumber, ManchesterReader, ReadFailure,
 };
 
-async fn comments() -> Result<(), ReadError> {
+async fn comments() -> Result<(), ReadFailure> {
     let document = "Ontology: <urn:o>\n\n# People.\nClass: <urn:Person> # new\n";
     let size = |bytes| NonZeroUsize::new(bytes).expect("not zero");
     let limits = DocumentLimits { token_bytes: size(64 << 10), prefixes: 256 };
@@ -353,11 +353,12 @@ limit the source for that. Text in an error, such as an unknown prefix, is at
 most one token. Time is proportional to the length of the document after
 expansion, also when it arrives a byte at a time.
 
-`ManchesterReader::error_position` returns the byte offset and line at which
-reading failed, whatever the reads of the source were. `event_position` returns
-where the last event starts, for a message about an axiom that could be read:
-at its keyword, or at its item in a clause with several. For a parse function,
-`ParseError::offset` returns the byte, and `DocumentPosition` finds its line.
+`ReadFailure` is what the reader returns when it fails: the `ReadError`, and the
+byte offset and line of the place it reports, whatever the reads of the source
+were. Its text names both. `event_position` returns where the last event
+starts, for a message about an axiom that could be read: at its keyword, or at
+its item in a clause with several. For a parse function, `ParseError::offset`
+returns the byte, and `DocumentPosition` finds its line.
 
 The futures of `next_event` and `write_event` are `Send` for a source or sink
 that is. Dropping one that was polled and is not ready loses a part of an
@@ -380,12 +381,7 @@ async fn check_upload(upload: impl AsyncRead + Unpin + Send) -> Result<usize, St
         match reader.next_event().await {
             Ok(Some(event)) => axioms += usize::from(matches!(event, DocumentEvent::Axiom(_))),
             Ok(None) => return Ok(axioms),
-            Err(error) => {
-                return Err(match reader.error_position() {
-                    Some(position) => format!("{position}: {error}"),
-                    None => error.to_string(),
-                });
-            }
+            Err(failure) => return Err(failure.to_string()),
         }
     }
 }

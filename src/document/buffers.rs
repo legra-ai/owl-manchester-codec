@@ -64,7 +64,6 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             annotation_depth: Limits::ANNOTATION_DEPTH,
             axiom_operand_limit: NonZeroUsize::new(Self::DEFAULT_AXIOM_OPERAND_LIMIT).unwrap(),
             event_budget: EventBudget::for_names(limits.token_bytes.get()),
-            failed_at: None,
             has_event: false,
         }
     }

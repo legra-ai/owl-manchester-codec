@@ -2,12 +2,17 @@
 
 mod outcome;
 
+use std::error::Error;
 use std::io;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use outcome::{configured, outcome, same_outcome, size};
-use owl_manchester_codec::{DocumentLimits, DocumentPosition, ManchesterReader, ReadError};
+use owl_manchester_codec::{
+    DocumentLimits, DocumentPosition, ManchesterReader, ParseError, ReadError, ReadFailure,
+    WriteError,
+};
+use owl_structural_model::StructuralModelError;
 use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
 
 const HEAD: &str = "Prefix: : <urn:e:>\r\nOntology: <urn:o>\n";
@@ -209,10 +214,16 @@ async fn a_failed_source_has_no_position() {
             Err(error) => break error,
         }
     };
-    assert!(matches!(error, ReadError::Io(_)));
-    assert_eq!(reader.error_position(), None);
-    assert!(matches!(reader.next_event().await, Err(ReadError::Stopped)));
-    assert_eq!(reader.error_position(), None);
+    assert!(matches!(error.error, ReadError::Io(_)));
+    assert_eq!(error.position, None);
+    assert_eq!(chain(&error), "Manchester input failed: lost");
+    assert!(matches!(
+        reader.next_event().await,
+        Err(ReadFailure {
+            error: ReadError::Stopped,
+            position: None,
+        })
+    ));
 }
 
 #[tokio::test]
@@ -224,4 +235,79 @@ async fn a_reader_in_reused_buffers_starts_at_line_one() {
     let second = ManchesterReader::with_buffers(";".as_bytes(), limits(), reader.into_buffers());
     let place = outcome(second).await.failure.unwrap().1;
     assert_eq!(place, DocumentPosition::START);
+}
+
+/// The error of the first call that fails.
+async fn failure(document: &str) -> ReadFailure {
+    let mut reader = configured(document.as_bytes(), limits()).with_axiom_operand_limit(size(2));
+    loop {
+        match reader.next_event().await {
+            Ok(event) => assert!(event.is_some(), "accepted {document}"),
+            Err(failure) => return failure,
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_text_names_the_place_once() {
+    for (rest, text) in [
+        (
+            "Class: A\n Domain: B",
+            "line 4, byte 48: expected frame clause, ontology frame, or end of document",
+        ),
+        // The place is in the operand, not at its start.
+        (
+            "Class: A SubClassOf: p some\n (B or )",
+            "line 4, byte 73: class operand: expected ",
+        ),
+        // Reading stopped two lines after the place that is reported.
+        (
+            "DisjointClasses: A,\n B,\n C",
+            "line 3, byte 38: construct exceeds 2 operands",
+        ),
+    ] {
+        let failure = failure(&format!("{HEAD}{rest}")).await;
+        let seen = failure.to_string();
+        assert!(seen.starts_with(text), "{seen}");
+        assert_eq!(seen.matches("byte").count(), 1, "{seen}");
+        assert_eq!(chain(&failure), seen);
+    }
+}
+
+/// The text of an error and of everything below it.
+fn chain(error: &dyn Error) -> String {
+    let below = std::iter::successors(error.source(), |&error| error.source());
+    below.fold(error.to_string(), |text, error| format!("{text}: {error}"))
+}
+
+/// A failure of the source that has a cause of its own.
+#[derive(Debug)]
+struct Lost(io::Error);
+
+impl std::fmt::Display for Lost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("lost")
+    }
+}
+
+impl Error for Lost {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(&self.0)
+    }
+}
+
+#[test]
+fn a_printed_chain_has_every_reason_once() {
+    let io = || io::Error::other(Lost(io::Error::other("cable")));
+    let failure = ReadFailure {
+        position: None,
+        error: ReadError::Io(io()),
+    };
+    assert_eq!(chain(&failure), "Manchester input failed: lost: cable");
+    assert_eq!(
+        chain(&WriteError::Io(io())),
+        "Manchester output failed: lost: cable"
+    );
+    let structure = ParseError::Structure(StructuralModelError::Empty { kind: "IRI" });
+    assert_eq!(chain(&structure), structure.to_string());
 }
