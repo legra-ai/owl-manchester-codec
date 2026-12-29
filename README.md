@@ -370,7 +370,8 @@ warn before it writes a document without them.
 each one with its `CommentPlace`: at the top of the document, above an event,
 within it, or beside it at the end of its line. Events have numbers, so a
 comment can go along when a program changes the order of the axioms.
-`Comment::is_detached` tells whether an empty line follows. An event is
+`Comment::is_detached` tells whether an empty line follows. `Comment::indent` and
+`Comment::follows_empty_line` tell what is before it. An event is
 returned as soon as the reader has seen its end, so a comment beside it can
 come with the next event.
 

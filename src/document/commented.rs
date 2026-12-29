@@ -32,6 +32,11 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     /// mark the end of an ontology, so the comments after the last axiom are
     /// above [`End`].
     ///
+    /// The place does not depend on the layout, so an indented comment after
+    /// the last clause of a frame is above the next frame.
+    /// [`Comment::indent`] and [`Comment::follows_empty_line`] tell what is
+    /// before it in the text, for a program that decides otherwise.
+    ///
     /// [`End`]: crate::DocumentEvent::End
     #[must_use]
     pub fn take_comments(&mut self) -> Vec<(CommentPlace, Comment)> {
