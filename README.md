@@ -159,7 +159,10 @@ async fn whole_document<R: AsyncRead + Unpin>(
 ```
 
 It holds only the IRIs of the declared properties, up to the limit that you
-give. Properties of imported ontologies are not in the document: add them with
+give. A program that also needs the name, version and imports of the ontology and
+all entities that it declares, such as an ontology pool, calls
+`ManchesterReader::summary` instead: one pass gives everything as a
+`DocumentSummary`, and its declarations also do for `with_declared_properties`. Properties of imported ontologies are not in the document: add them with
 `DeclarationFacts::declare`, or let the reader ask for the ones that the document
 uses with `with_declaration_context`. That takes any `DeclarationContext`, such as
 an ontology pool or a store, and waits for its answer:
@@ -399,6 +402,7 @@ within these limits:
 | Bytes of one event | 64 MiB, or four times `token_bytes` if that is more | `with_event_bytes_limit` |
 | Operands of an axiom that holds its whole list, and annotations of one item | 262,144 | `with_axiom_operand_limit` |
 | Bytes of the declared properties, in the first pass | none, always given | `declared_properties` |
+| Bytes of the imports and all declared entities, in the first pass | none, always given | `summary` |
 | Bytes of the answers of a declaration context | 1 MiB, and the properties of one event | fixed |
 | Bytes of the comments that are kept | none, always given | `with_comments` |
 | Nesting of annotations | 64 | `with_annotation_depth_limit`, on the reader and the writer; at most 256 |

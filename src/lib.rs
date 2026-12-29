@@ -29,7 +29,7 @@ pub use memory_budget::reader::{MemoryBudget, MemoryBudgetError};
 pub use name::{Name, NameRole};
 pub use owl_structural_model::{
     Comment, CommentPlace, DeclarationContext, DeclarationFacts, DeclarationLookupError,
-    EventComments, EventNumber, Occurrences,
+    DocumentSummary, EventComments, EventNumber, ImportIri, Occurrences, OntologyHeader,
 };
 pub use parse_error::ParseError;
 pub(crate) use parser::{Kind, Parser, Token, frame_keyword, keyword, reserved};

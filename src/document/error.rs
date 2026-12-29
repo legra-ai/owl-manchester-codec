@@ -81,9 +81,11 @@ pub enum ReadError {
         limit: usize,
         offset: usize,
     },
-    /// The declared properties take more than
-    /// [`ManchesterReader::declared_properties`] may hold.
+    /// The declarations take more than
+    /// [`ManchesterReader::declared_properties`] or
+    /// [`ManchesterReader::summary`] may hold.
     ///
+    /// [`ManchesterReader::summary`]: crate::ManchesterReader::summary
     /// [`ManchesterReader::declared_properties`]: crate::ManchesterReader::declared_properties
     DeclaredPropertiesLimit {
         limit: usize,
@@ -213,7 +215,7 @@ impl fmt::Display for ReadError {
             }
             Self::EventLimit { limit, .. } => write!(f, "event exceeds {limit} bytes"),
             Self::DeclaredPropertiesLimit { limit, .. } => {
-                write!(f, "declared properties exceed {limit} bytes")
+                write!(f, "declarations exceed {limit} bytes")
             }
             Self::DeclarationLookup { error, .. } => error.fmt(f),
             Self::DataRange { error, .. } => write!(f, "data range: {}", error.reason()),

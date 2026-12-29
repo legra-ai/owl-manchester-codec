@@ -58,8 +58,8 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     ///
     /// A frame about a class expression also needs
     /// [`Self::with_class_expressions`] or [`Self::with_declared_properties`].
-    /// Set it for the first pass as well: [`Self::declared_properties`] reads
-    /// the forms then, and reports nothing.
+    /// Set it for the first pass as well: [`Self::declared_properties`] and
+    /// [`Self::summary`] read the forms then, and report nothing.
     #[must_use]
     pub fn with_owl_api_forms(
         mut self,

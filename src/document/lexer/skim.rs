@@ -1,4 +1,4 @@
-//! Skipping to the frames of properties, without keeping a token.
+//! Skipping to the frames that declare something, without keeping a token.
 
 use owl_structural_model::EntityKind;
 use rdf_winnow::Input;
@@ -7,13 +7,33 @@ use tokio::io::AsyncRead;
 
 use super::{Lexer, Mark};
 use crate::ReadError;
-use crate::document::keyword::{UnreadConstruct, entity_kind, property_kind};
+use crate::document::keyword::{UnreadConstruct, frame_kind};
 use crate::tokens::{FacetScope, Lexeme};
+
+/// The frames that a first pass looks for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::document) enum Sought {
+    /// Those of object, data and annotation properties.
+    Properties,
+    /// Those of all entities.
+    Entities,
+}
+
+impl Sought {
+    /// The kind of the frame that starts with `prefix:`, if it is sought.
+    pub(in crate::document) fn frame(self, prefix: &str) -> Option<EntityKind> {
+        // A cheap look first: there are more other frames.
+        if self == Self::Properties && !prefix.ends_with("Property") {
+            return None;
+        }
+        frame_kind(prefix)
+    }
+}
 
 /// At what skipping stops. Every token gives an answer, so it is small.
 #[derive(Clone, Copy)]
 pub(in crate::document) enum Skimmed {
-    /// The frame of a property.
+    /// A frame that is sought.
     Frame(EntityKind),
     /// The start of a construct that this crate does not read. Its tokens
     /// need not be Manchester tokens.
@@ -21,14 +41,15 @@ pub(in crate::document) enum Skimmed {
 }
 
 impl<R: AsyncRead + Unpin> Lexer<R> {
-    /// Read the tokens up to and including the next `ObjectProperty:`,
-    /// `DataProperty:` or `AnnotationProperty:`, or a construct that is not
-    /// read. Gives also the offset of the last token. `None` at the end.
+    /// Read the tokens up to and including the next keyword of a frame that is
+    /// `sought`, or a construct that is not read. Gives also the offset of the
+    /// last token. `None` at the end.
     ///
     /// No name can be written like these, so one is always the start of a
     /// frame, wherever it stands in a correct document.
-    pub(in crate::document) async fn next_property_frame(
+    pub(in crate::document) async fn next_frame(
         &mut self,
+        sought: Sought,
     ) -> Result<Option<(Skimmed, usize)>, ReadError> {
         let mut facets = FacetScope::default();
         loop {
@@ -40,7 +61,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
             let mut read = |input: &mut Input<'_>| {
                 let lexeme = Lexeme::read(input, facets.active())?;
                 facets.follow(&lexeme);
-                Ok(Self::skimmed(lexeme))
+                Ok(Self::skimmed(lexeme, sought))
             };
             let found = match self.source.lex_buffered(&mut read) {
                 None => self.source.lex(read).await?,
@@ -55,7 +76,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
         }
     }
 
-    fn skimmed(lexeme: Lexeme<'_>) -> Option<Skimmed> {
+    fn skimmed(lexeme: Lexeme<'_>, sought: Sought) -> Option<Skimmed> {
         let Lexeme::Name(OwlName::Prefixed(name)) = lexeme else {
             return None;
         };
@@ -67,11 +88,6 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
         if let Some(construct) = UnreadConstruct::of(prefix) {
             return Some(Skimmed::Unread(construct));
         }
-        if !prefix.ends_with("Property") {
-            return None;
-        }
-        entity_kind(&format!("{prefix}:"))
-            .filter(|&kind| property_kind(kind))
-            .map(Skimmed::Frame)
+        sought.frame(prefix).map(Skimmed::Frame)
     }
 }
