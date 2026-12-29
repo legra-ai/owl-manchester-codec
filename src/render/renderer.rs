@@ -10,12 +10,17 @@ use crate::{
     writer::{BuiltInName, WriterPrefixes},
 };
 
+/// The place of an expression, from the one that takes everything to the one
+/// that takes the least without brackets.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Context {
     Description,
+    /// An operand of `or`.
     Conjunction,
+    /// An operand of `and`.
     Primary,
-    PositivePrimary,
+    /// Behind `not`, and the filler of a class restriction.
+    Alone,
 }
 
 pub(crate) struct Renderer<'a> {

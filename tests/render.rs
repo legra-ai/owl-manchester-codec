@@ -156,3 +156,18 @@ fn renders_unqualified_cardinality_at_zero_nesting_budget() {
         "<urn:p> min 0"
     );
 }
+
+#[test]
+fn a_depth_limit_says_what_to_change() {
+    let message = |limit| RenderError::DepthLimit { limit }.to_string();
+    assert_eq!(
+        message(8),
+        "expression has more than 8 nested levels; raise `RenderLimits::depth`, at most to 256, \
+         or give a nested expression a name of its own"
+    );
+    // It cannot be raised any more.
+    assert_eq!(
+        message(Limits::MAX_DEPTH),
+        "expression has more than 256 nested levels; give a nested expression a name of its own"
+    );
+}

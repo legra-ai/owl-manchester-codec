@@ -9,6 +9,7 @@ pub struct RenderLimits {
     pub iri_bytes: NonZeroUsize,
     /// Maximum parser nesting in the emitted field. At most
     /// [`Limits::MAX_DEPTH`].
+    /// Each filler, each operand of `not` and each pair of brackets counts.
     pub depth: usize,
 }
 
@@ -30,7 +31,17 @@ impl fmt::Display for RenderError {
             Self::OutputLimit { limit } => write!(f, "rendered expression exceeds {limit} bytes"),
             Self::IriLimit { limit } => write!(f, "IRI exceeds {limit} bytes"),
             Self::InvalidDepth => write!(f, "nesting limit must be at most {}", Limits::MAX_DEPTH),
-            Self::DepthLimit { limit } => write!(f, "expression exceeds nesting limit {limit}"),
+            Self::DepthLimit { limit } => {
+                write!(f, "expression has more than {limit} nested levels; ")?;
+                if *limit < Limits::MAX_DEPTH {
+                    write!(
+                        f,
+                        "raise `RenderLimits::depth`, at most to {}, or ",
+                        Limits::MAX_DEPTH
+                    )?;
+                }
+                f.write_str("give a nested expression a name of its own")
+            }
             Self::BlankNodeScope => f.write_str("anonymous individual requires its document scope"),
             Self::BlankNodeLabel => {
                 f.write_str("anonymous individual label is not valid Manchester syntax")
