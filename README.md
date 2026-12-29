@@ -519,6 +519,24 @@ Every other IRI is written as a prefixed name of the
 longest declared namespace whose remaining local part is a SPARQL 1.0
 `PN_LOCAL`, and as `<full IRI>` otherwise.
 
+Some names are an exception, so that the OWL API, and so Protégé, can open the file:
+
+```text
+Class: ex:Teapot
+    Annotations: rdfs:seeAlso <http://example.org/teapots>
+    SubClassOf: owl:Thing
+```
+
+- An IRI as the value of an annotation, and in `Domain:` and `Range:` of an
+  annotation property, is in full. The OWL API refuses `rdfs:seeAlso ex:teapots` if
+  the file has no frame for `ex:teapots`.
+- A name that OWL 2 itself defines, such as `owl:Thing` or `rdfs:label`, always has
+  its standard prefix, also if the document does not declare it.
+
+In most other places the OWL API refuses each name that has no frame. The writer
+adds none, because a frame declares the entity. Declare the entity then, or use
+another syntax for the OWL API.
+
 The writer groups consecutive axioms by frame subject as they arrive. It does
 not reorder or buffer axioms. A declaration starts a new frame. Any other axiom
 continues the open frame when it has the same subject. Otherwise it starts a
@@ -530,8 +548,25 @@ Every clause holds one operand, so each axiom keeps its own annotations.
 `DisjointUnionOf:`, `HasKey:`, `SubPropertyChain:` and miscellaneous axioms
 place their annotations before the first operand.
 
+The OWL API, and so Protégé, cannot read an annotation of a class after some of
+its other clauses. So the writer starts the frame again:
+
+```text
+Class: ex:Teapot
+    SubClassOf: ex:Pot
+
+Class: ex:Teapot
+    Annotations: rdfs:label "teapot"
+```
+
+It does so only in a class frame, for an annotation after `SubClassOf:`,
+`EquivalentTo:`, `DisjointWith:` or `HasKey:`. What comes next stays in the new
+frame. The declaration of `ex:Teapot` then comes twice when the text is read
+back. Give the annotations of a class first to have one frame.
+
 Each frame header maps to a declaration. A stream from `ManchesterReader`
-declares every named frame, so it reads back to the same axiom multiset.
+declares every named frame, so it reads back to the same axioms, with one more
+declaration for each frame that was started again.
 When a frame that the stream did not declare is started, the reread document
 gains that declaration. Typed errors report forms that Manchester syntax
 cannot express: general class axioms, keys on class expressions,

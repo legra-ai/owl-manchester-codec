@@ -314,7 +314,7 @@ Individual: <http://e.x/{local}>
         let read = events(&document).await;
         for short in [false, true] {
             let text = write(&read, short, None).await;
-            assert!(text.contains(&format!("ex:note :{local}\n")), "{text}");
+            assert!(text.contains(&format!("Types: {{:{local}}}\n")), "{text}");
             assert_eq!(events(&text).await, read, "{text}");
             // Every time it occurs, a colon or the full IRI is before it.
             let is_bare = |word: &str| word.trim_matches(['{', '}', ',']) == local;

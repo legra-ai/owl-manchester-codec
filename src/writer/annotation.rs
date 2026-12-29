@@ -22,7 +22,9 @@ impl Renderer<'_> {
 
     pub(super) fn annotation_value(&mut self, value: &AnnotationValue) -> Result<(), RenderError> {
         match value {
-            AnnotationValue::Iri(iri) => self.iri(iri),
+            // The OWL API refuses a prefixed name here if the document has no
+            // frame for it.
+            AnnotationValue::Iri(iri) => self.full_iri(iri),
             AnnotationValue::Literal(literal) => self.literal(literal),
             AnnotationValue::AnonymousIndividual(blank) => {
                 self.individual(&Individual::Anonymous(blank.clone()))

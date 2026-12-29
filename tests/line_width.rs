@@ -121,9 +121,9 @@ Class: ex:Teapot
     SubClassOf:
         Annotations:
             skos:note \"Agreed with the shop on 3 March.\",
-            Annotations: dcterms:creator ex:Shop dcterms:source <https://example.com/shop/rules>,
+            Annotations: dcterms:creator \"Shop\" dcterms:source <https://example.com/shop/rules>,
             Annotations:
-                dcterms:creator ex:Shop,
+                dcterms:creator \"Shop\",
                 dcterms:source <https://example.com/shop/rules/of/the/house>
             skos:example \"A teapot without a lid is a teapot that is broken.\"
         ex:Pot
@@ -185,9 +185,8 @@ Datatype: ex:Percentage
             >= \"0\"^^xsd:integer,
             <= \"100\"^^xsd:integer
         ]
-"
-    .replace("xsd:integer", "<http://www.w3.org/2001/XMLSchema#integer>");
-    assert_eq!(opened(&axioms, 44).await, axioms);
+";
+    assert_eq!(opened(axioms, 44).await, axioms);
 }
 
 #[tokio::test]

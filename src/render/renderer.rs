@@ -3,7 +3,12 @@ use owl_structural_model::{Individual, ObjectPropertyExpression, OwlDatatype, Ow
 use rdf_structural_model::{LiteralFacets, RDF_PLAIN_LITERAL};
 
 use super::{Group, Layout, RenderError, RenderLimits};
-use crate::{Limits, prefixes::LOCAL_GRAMMAR, short_number::ShortNumber, writer::WriterPrefixes};
+use crate::{
+    Limits,
+    prefixes::LOCAL_GRAMMAR,
+    short_number::ShortNumber,
+    writer::{BuiltInName, WriterPrefixes},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Context {
@@ -206,6 +211,14 @@ impl<'a> Renderer<'a> {
 
     pub(crate) fn iri(&mut self, iri: &Iri<String>) -> Result<(), RenderError> {
         self.check_iri(iri)?;
+        if self.prefixes.is_some()
+            && let Some(name) = BuiltInName::of(iri)
+        {
+            return name
+                .parts()
+                .into_iter()
+                .try_for_each(|part| self.push(part));
+        }
         let name = self
             .prefixes
             .as_mut()

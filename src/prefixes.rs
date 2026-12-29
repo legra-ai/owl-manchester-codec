@@ -29,11 +29,23 @@ pub(crate) enum StandardPrefix {
 impl StandardPrefix {
     const ALL: [Self; 4] = [Self::Rdf, Self::Rdfs, Self::Owl, Self::Xsd];
 
+    /// What the four namespaces have in common.
+    const START: &str = "http://www.w3.org/";
+
     pub(crate) fn of(label: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|prefix| prefix.label() == label)
     }
 
-    fn label(self) -> &'static str {
+    /// The prefix whose namespace `iri` starts with, and the rest of `iri`.
+    pub(crate) fn split(iri: &str) -> Option<(Self, &str)> {
+        // Most names are not of W3C.
+        iri.starts_with(Self::START).then_some(())?;
+        Self::ALL
+            .into_iter()
+            .find_map(|prefix| Some((prefix, iri.strip_prefix(prefix.namespace())?)))
+    }
+
+    pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Rdf => "rdf",
             Self::Rdfs => "rdfs",
@@ -42,7 +54,7 @@ impl StandardPrefix {
         }
     }
 
-    pub(crate) fn namespace(self) -> &'static str {
+    pub(crate) const fn namespace(self) -> &'static str {
         match self {
             Self::Rdf => "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
             Self::Rdfs => "http://www.w3.org/2000/01/rdf-schema#",

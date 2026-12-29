@@ -1,5 +1,6 @@
 use std::{fmt, io};
 
+use iri_rfc3987::Iri;
 use owl_structural_model::AxiomKind;
 
 use crate::RenderError;
@@ -18,6 +19,15 @@ pub enum WriteError {
     },
     /// The prefix name or its namespace cannot be read back.
     PrefixDeclaration { name: String },
+    /// The grammar pre-defines `rdf:`, `rdfs:`, `owl:` and `xsd:`, so none of
+    /// them can be declared for another namespace.
+    StandardPrefix {
+        name: String,
+        /// The namespace that was asked for.
+        namespace: Box<Iri<String>>,
+        /// The one that the prefix always has.
+        standard: &'static str,
+    },
     /// Manchester syntax has no form for this axiom.
     Unsupported {
         /// What the syntax lacks.
@@ -49,6 +59,15 @@ impl fmt::Display for WriteError {
             Self::PrefixDeclaration { name } => {
                 write!(f, "prefix {name:?} cannot be declared in Manchester syntax")
             }
+            Self::StandardPrefix {
+                name,
+                namespace,
+                standard,
+            } => write!(
+                f,
+                "prefix {name:?} always stands for <{standard}> in Manchester syntax and cannot \
+                 be declared for <{namespace}>"
+            ),
             Self::Unsupported {
                 construct,
                 axiom,

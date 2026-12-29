@@ -44,13 +44,13 @@ async fn writes_declared_namespaces_as_prefixed_names_and_reads_them_back() {
     let typed = OwlLiteral::typed("7", iri("http://www.w3.org/2001/XMLSchema#integer")).unwrap();
     let events = events(vec![
         Axiom::declaration(Entity::class(iri("urn:ex#A"))),
-        Axiom::sub_class_of(class("urn:ex#A"), class("http://example.org/vocab/B")),
-        Axiom::sub_class_of(class("urn:ex#A"), class("http://example.org/vocab/deep/C")),
         Axiom::annotation_assertion(
             iri("http://example.org/vocab/note"),
             AnnotationSubject::Iri(iri("urn:ex#A")),
             AnnotationValue::Literal(typed),
         ),
+        Axiom::sub_class_of(class("urn:ex#A"), class("http://example.org/vocab/B")),
+        Axiom::sub_class_of(class("urn:ex#A"), class("http://example.org/vocab/deep/C")),
         Axiom::declaration(Entity::named_individual(iri(
             "http://example.org/vocab/a-1.b",
         ))),
@@ -141,15 +141,16 @@ async fn writes_full_iris_without_declarations_and_keeps_namespaces_full() {
     let events = vec![
         DocumentEvent::Ontology(OntologyId::anonymous()),
         axiom(Axiom::declaration(Entity::class(iri(
-            "http://www.w3.org/2002/07/owl#Thing",
+            "http://www.w3.org/2002/07/owl#Foo",
         )))),
         DocumentEvent::End,
     ];
-    // Undeclared standard prefixes are not used for writing.
+    // Only the names of OWL 2 itself have a standard prefix without a
+    // declaration: `tests/owl_api_names.rs`.
     assert!(
         write(&events)
             .await
-            .contains("Class: <http://www.w3.org/2002/07/owl#Thing>\n")
+            .contains("Class: <http://www.w3.org/2002/07/owl#Foo>\n")
     );
     let declared = write(&[
         prefix("p", "urn:p:"),

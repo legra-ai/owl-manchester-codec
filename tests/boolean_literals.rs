@@ -171,7 +171,7 @@ async fn what_the_writer_writes_reads_back() {
         writer.write_event(event).await.unwrap();
     }
     let text = String::from_utf8(writer.finish().unwrap()).unwrap();
-    let typed = "rdf-schema#comment> \"true\"^^<http://www.w3.org/2001/XMLSchema#boolean>";
+    let typed = "rdfs:comment \"true\"^^xsd:boolean";
     assert!(text.contains(typed), "{text}");
     assert!(
         !text.contains(" true") && !text.contains(" false"),

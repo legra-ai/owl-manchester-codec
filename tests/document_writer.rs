@@ -180,7 +180,7 @@ async fn enforces_document_order_and_prefix_names() {
             .await,
         Err(WriteError::OutOfOrder { event: "Axiom", .. })
     ));
-    for (name, namespace) in [("Class", "urn:x#"), ("owl", "urn:x#"), ("a b", "urn:x#")] {
+    for (name, namespace) in [("Class", "urn:x#"), ("a b", "urn:x#")] {
         assert!(matches!(
             writer
                 .write_event(&DocumentEvent::Prefix {
