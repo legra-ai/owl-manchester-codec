@@ -95,7 +95,7 @@ async fn every_kind_of_frame_declares() {
         DifferentIndividuals: i, other";
     let summary = summary(document).await;
     assert_eq!(summary, read(document).await);
-    let declared = summary.into_parts().1;
+    let declared = summary.declarations();
     assert_eq!(declared.len(), 7);
     let both = declared.kinds_of(&iri("urn:e:both"));
     assert!(both.contains(EntityKind::Class) && both.contains(EntityKind::ObjectProperty));
@@ -107,7 +107,7 @@ async fn every_kind_of_frame_declares() {
 #[tokio::test]
 async fn the_second_pass_can_use_the_summary() {
     let document = "Prefix: : <urn:e:> Ontology: Class: A SubClassOf: p some B ObjectProperty: p";
-    let declared = summary(document).await.into_parts().1;
+    let declared = summary(document).await.split().1;
     let mut reader = plain(document.as_bytes(), 7).with_declared_properties(
         outcome::expression_limits(),
         None,
