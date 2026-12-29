@@ -44,13 +44,13 @@ async fn writes_declared_namespaces_as_prefixed_names_and_reads_them_back() {
     let typed = OwlLiteral::typed("7", iri("http://www.w3.org/2001/XMLSchema#integer")).unwrap();
     let events = events(vec![
         Axiom::declaration(Entity::class(iri("urn:ex#A"))),
-        Axiom::sub_class_of(class("urn:ex#A"), class("http://example.org/vocab/B")),
-        Axiom::sub_class_of(class("urn:ex#A"), class("http://example.org/vocab/deep/C")),
         Axiom::annotation_assertion(
             iri("http://example.org/vocab/note"),
             AnnotationSubject::Iri(iri("urn:ex#A")),
             AnnotationValue::Literal(typed),
         ),
+        Axiom::sub_class_of(class("urn:ex#A"), class("http://example.org/vocab/B")),
+        Axiom::sub_class_of(class("urn:ex#A"), class("http://example.org/vocab/deep/C")),
         Axiom::declaration(Entity::named_individual(iri(
             "http://example.org/vocab/a-1.b",
         ))),

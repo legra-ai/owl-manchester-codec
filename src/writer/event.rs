@@ -39,6 +39,8 @@ impl Stage {
 struct OpenFrame {
     subject: FrameSubject,
     datatype_defined: bool,
+    /// The OWL API refuses `Annotations:` from here on.
+    is_past_annotations: bool,
 }
 
 /// Renders one event at a time into a bounded text chunk.
@@ -243,14 +245,18 @@ impl EventWriter {
                 Ok(Some(OpenFrame {
                     subject,
                     datatype_defined: false,
+                    is_past_annotations: false,
                 }))
             }
             Placement::Clause { subject, clause } => {
                 let definition = clause.is_datatype_definition();
                 // Continue the open frame unless a datatype already has its
-                // single definition there. A new header implies a declaration.
+                // single definition there, or an annotation comes too late for
+                // the OWL API. A new header implies a declaration.
                 let continued = open.filter(|frame| {
-                    frame.subject == subject && !(definition && frame.datatype_defined)
+                    frame.subject == subject
+                        && !(definition && frame.datatype_defined)
+                        && !(clause.is_annotation() && frame.is_past_annotations)
                 });
                 if continued.is_none() {
                     subject.render_header(renderer)?;
@@ -260,6 +266,8 @@ impl EventWriter {
                     subject,
                     datatype_defined: definition
                         || continued.is_some_and(|frame| frame.datatype_defined),
+                    is_past_annotations: clause.ends_annotations()
+                        || continued.is_some_and(|frame| frame.is_past_annotations),
                 }))
             }
             Placement::Miscellaneous(miscellaneous) => {

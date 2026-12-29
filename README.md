@@ -548,8 +548,25 @@ Every clause holds one operand, so each axiom keeps its own annotations.
 `DisjointUnionOf:`, `HasKey:`, `SubPropertyChain:` and miscellaneous axioms
 place their annotations before the first operand.
 
+The OWL API, and so Protégé, cannot read an annotation of a class after some of
+its other clauses. So the writer starts the frame again:
+
+```text
+Class: ex:Teapot
+    SubClassOf: ex:Pot
+
+Class: ex:Teapot
+    Annotations: rdfs:label "teapot"
+```
+
+It does so only in a class frame, for an annotation after `SubClassOf:`,
+`EquivalentTo:`, `DisjointWith:` or `HasKey:`. What comes next stays in the new
+frame. The declaration of `ex:Teapot` then comes twice when the text is read
+back. Give the annotations of a class first to have one frame.
+
 Each frame header maps to a declaration. A stream from `ManchesterReader`
-declares every named frame, so it reads back to the same axiom multiset.
+declares every named frame, so it reads back to the same axioms, with one more
+declaration for each frame that was started again.
 When a frame that the stream did not declare is started, the reread document
 gains that declaration. Typed errors report forms that Manchester syntax
 cannot express: general class axioms, keys on class expressions,

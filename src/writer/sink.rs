@@ -22,6 +22,12 @@ use crate::{DocumentEvent, Limits, RenderLimits};
 /// back to the same axiom multiset. When another axiom starts a frame that
 /// the stream did not declare, the reread document gains that declaration.
 ///
+/// In a class frame, an annotation that comes after a `SubClassOf:`,
+/// `EquivalentTo:`, `DisjointWith:` or `HasKey:` clause starts the frame again,
+/// because the OWL API cannot read it there. The reread document then has the
+/// declaration of the class twice. A caller that gives the annotations first
+/// gets one frame.
+///
 /// Prefix declarations keep their full namespace IRIs, and those of the
 /// ontology, its version and its imports are also written in full, as the OWL
 /// API does. Every other IRI is written as a prefixed name when a declared

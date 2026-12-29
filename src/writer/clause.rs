@@ -59,6 +59,23 @@ impl Clause<'_> {
         matches!(self, Self::DatatypeDefinition(_))
     }
 
+    pub(super) const fn is_annotation(&self) -> bool {
+        matches!(self, Self::Annotation { .. })
+    }
+
+    /// Whether the OWL API 4.5 and 5.5 refuse `Annotations:` behind this clause
+    /// of the same frame. The grammar allows it. They do so in class frames
+    /// only, and not behind `DisjointUnionOf:`.
+    pub(super) const fn ends_annotations(&self) -> bool {
+        matches!(
+            self,
+            Self::SubClassOf(_)
+                | Self::EquivalentClass(_)
+                | Self::DisjointClass(_)
+                | Self::HasKey(_)
+        )
+    }
+
     fn keyword(&self) -> &'static str {
         match self {
             Self::SubClassOf(_) => "SubClassOf:",
