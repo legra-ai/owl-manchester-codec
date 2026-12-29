@@ -10,6 +10,7 @@ use super::{
 };
 use crate::{
     DocumentEvent, Limits, RenderLimits,
+    prefixes::StandardPrefix,
     render::{Group, Layout, Renderer},
 };
 
@@ -202,6 +203,15 @@ impl EventWriter {
         let rejected = || WriteError::PrefixDeclaration {
             name: name.to_owned(),
         };
+        if let Some(standard) = StandardPrefix::of(name)
+            && standard.namespace() != namespace.as_str()
+        {
+            return Err(WriteError::StandardPrefix {
+                name: name.to_owned(),
+                namespace: Box::new(namespace.clone()),
+                standard: standard.namespace(),
+            });
+        }
         self.prefixes
             .check(name, namespace)
             .map_err(|_| rejected())?;

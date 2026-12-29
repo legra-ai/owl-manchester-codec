@@ -27,8 +27,22 @@ use crate::{DocumentEvent, Limits, RenderLimits};
 /// API does. Every other IRI is written as a prefixed name when a declared
 /// namespace (the longest one) leaves a SPARQL 1.0 `PN_LOCAL` local part, and
 /// as `<full IRI>` otherwise.
-/// Undeclared standard prefixes are not used. A redeclared prefix name is
-/// refused.
+/// A redeclared prefix name is refused.
+///
+/// Three kinds of name do not follow this rule, because the OWL API, and so
+/// Protégé, cannot open the file otherwise:
+///
+/// - An IRI as the value of an annotation is in full: `ex:n <http://example.org/abc>`.
+///   The OWL API refuses `ex:n ex:abc` if the document has no frame for `ex:abc`.
+/// - So is an IRI in `Domain:` and `Range:` of an annotation property.
+/// - A name that OWL 2 itself defines, such as `owl:Thing`, `rdfs:label` and
+///   `xsd:integer`, always has its standard prefix, declared or not. The grammar
+///   pre-defines these prefixes, and the OWL API refuses `owl:Thing` and
+///   `rdfs:label` in full or with another prefix.
+///
+/// In most other places the OWL API refuses each name that has no frame, however
+/// it is written, and the writer adds none, because a frame declares the entity.
+/// Declare the entity then, or use another syntax for the OWL API.
 ///
 /// `limits.output_bytes` bounds the text of one event. A failed render
 /// writes nothing and the writer may continue.

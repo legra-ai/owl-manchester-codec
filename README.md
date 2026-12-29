@@ -519,6 +519,24 @@ Every other IRI is written as a prefixed name of the
 longest declared namespace whose remaining local part is a SPARQL 1.0
 `PN_LOCAL`, and as `<full IRI>` otherwise.
 
+Some names are an exception, so that the OWL API, and so Protégé, can open the file:
+
+```text
+Class: ex:Teapot
+    Annotations: rdfs:seeAlso <http://example.org/teapots>
+    SubClassOf: owl:Thing
+```
+
+- An IRI as the value of an annotation, and in `Domain:` and `Range:` of an
+  annotation property, is in full. The OWL API refuses `rdfs:seeAlso ex:teapots` if
+  the file has no frame for `ex:teapots`.
+- A name that OWL 2 itself defines, such as `owl:Thing` or `rdfs:label`, always has
+  its standard prefix, also if the document does not declare it.
+
+In most other places the OWL API refuses each name that has no frame. The writer
+adds none, because a frame declares the entity. Declare the entity then, or use
+another syntax for the OWL API.
+
 The writer groups consecutive axioms by frame subject as they arrive. It does
 not reorder or buffer axioms. A declaration starts a new frame. Any other axiom
 continues the open frame when it has the same subject. Otherwise it starts a

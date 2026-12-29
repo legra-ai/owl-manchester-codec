@@ -126,9 +126,11 @@ impl Clause<'_> {
             Self::SubDataProperty(iri)
             | Self::EquivalentDataProperty(iri)
             | Self::DisjointDataProperty(iri)
-            | Self::AnnotationPropertyDomain(iri)
-            | Self::AnnotationPropertyRange(iri)
             | Self::SubAnnotationProperty(iri) => renderer.iri(iri),
+            // The OWL API refuses a prefixed name here.
+            Self::AnnotationPropertyDomain(iri) | Self::AnnotationPropertyRange(iri) => {
+                renderer.full_iri(iri)
+            }
             Self::Characteristic(word) => renderer.push(word),
             Self::Fact {
                 negative,

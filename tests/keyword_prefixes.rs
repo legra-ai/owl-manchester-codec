@@ -196,7 +196,7 @@ async fn the_writer_uses_such_a_prefix() {
         }
         assert_eq!(
             written.matches("<http://example.org/iri#").count(),
-            4,
+            7,
             "{written}"
         );
     }
