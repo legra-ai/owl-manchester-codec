@@ -3,7 +3,7 @@ use owl_structural_model::{Individual, ObjectPropertyExpression, OwlDatatype, Ow
 use rdf_structural_model::{LiteralFacets, RDF_PLAIN_LITERAL};
 
 use super::{Group, Layout, RenderError, RenderLimits};
-use crate::{Limits, prefixes::LOCAL_GRAMMAR, writer::WriterPrefixes};
+use crate::{Limits, prefixes::LOCAL_GRAMMAR, short_number::ShortNumber, writer::WriterPrefixes};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Context {
@@ -22,6 +22,8 @@ pub(crate) struct Renderer<'a> {
     annotation_depth: usize,
     /// Opens clauses that are too long, if asked for.
     layout: Option<&'a mut Layout>,
+    /// Whether numbers go without quotes where that is safe.
+    short_numbers: bool,
 }
 
 impl<'a> Renderer<'a> {
@@ -39,6 +41,7 @@ impl<'a> Renderer<'a> {
             prefixes: None,
             annotation_depth: Limits::ANNOTATION_DEPTH,
             layout: None,
+            short_numbers: false,
         })
     }
 
@@ -63,6 +66,13 @@ impl<'a> Renderer<'a> {
         if let Some(layout) = &mut self.layout {
             layout.clear();
         }
+        self
+    }
+
+    /// Write numbers without quotes if they read back as the same literal.
+    #[must_use]
+    pub(crate) const fn with_short_numbers(mut self, short: bool) -> Self {
+        self.short_numbers = short;
         self
     }
 
@@ -99,6 +109,33 @@ impl<'a> Renderer<'a> {
     }
 
     pub(crate) fn literal(&mut self, value: &OwlLiteral) -> Result<(), RenderError> {
+        if self.short_numbers
+            && let Some(number) = ShortNumber::of(value)
+        {
+            self.check_iri(value.metadata().datatype())?;
+            return number
+                .parts()
+                .into_iter()
+                .try_for_each(|part| self.push(part));
+        }
+        self.quoted_literal(value)
+    }
+
+    /// The value of a facet of `datatype`. The OWL API gives a number without
+    /// quotes this datatype, whatever its form.
+    pub(super) fn facet_value(
+        &mut self,
+        value: &OwlLiteral,
+        datatype: &Iri<String>,
+    ) -> Result<(), RenderError> {
+        if value.metadata().datatype() == datatype {
+            self.literal(value)
+        } else {
+            self.quoted_literal(value)
+        }
+    }
+
+    fn quoted_literal(&mut self, value: &OwlLiteral) -> Result<(), RenderError> {
         // The short form says the same: `"tea"@en`.
         let plain;
         let value = if value.metadata().datatype().as_str() == RDF_PLAIN_LITERAL {

@@ -73,7 +73,7 @@ impl<'a> Renderer<'a> {
                     self.check_iri(restriction.facet())?;
                     self.push(spelling)?;
                     self.push(" ")?;
-                    self.literal(restriction.value())?;
+                    self.facet_value(restriction.value(), datatype)?;
                 }
                 self.end();
                 self.push("]")

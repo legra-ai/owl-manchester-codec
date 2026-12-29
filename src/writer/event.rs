@@ -55,6 +55,8 @@ pub(super) struct EventWriter {
     space: Space,
     /// Opens clauses that are too long, if asked for.
     layout: Option<Layout>,
+    /// Whether numbers go without quotes where that is safe.
+    short_numbers: bool,
 }
 
 impl EventWriter {
@@ -69,6 +71,7 @@ impl EventWriter {
             open: None,
             space: Space::Empty,
             layout: None,
+            short_numbers: false,
         })
     }
 
@@ -82,6 +85,10 @@ impl EventWriter {
 
     pub(super) fn set_line_width(&mut self, characters: usize) {
         self.layout = Some(Layout::new(characters));
+    }
+
+    pub(super) const fn set_short_numbers(&mut self) {
+        self.short_numbers = true;
     }
 
     pub(super) fn is_done(&self) -> bool {
@@ -123,6 +130,7 @@ impl EventWriter {
         let mut renderer = Renderer::new(self.limits, self.blank_scope.as_ref())?
             .with_annotation_depth(self.annotation_depth)
             .with_prefixes(&mut self.prefixes)
+            .with_short_numbers(self.short_numbers)
             .with_layout(self.layout.as_mut());
         let (stage, open) = match (event, self.stage) {
             (DocumentEvent::Ontology(identity), Stage::Prefixes) => {

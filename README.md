@@ -548,6 +548,31 @@ examples, write them and read them back to the same axiom multiset. A
 coverage document does the same for all 37 OWL 2 axiom kinds. See
 [`tests/w3c/SOURCE.md`](tests/w3c/SOURCE.md).
 
+## Short numbers
+
+The writer puts every number in quotes, with its datatype.
+`ManchesterWriter::with_short_numbers` leaves them out where that is safe:
+
+```text
+Datatype: ex:Percentage
+    EquivalentTo: xsd:integer[>= 0, <= 100]
+Individual: ex:teapot
+    Facts: ex:weight 1.5
+    Facts: ex:code "007"^^xsd:integer
+```
+
+It is safe if the grammar of W3C, this crate and the OWL API 5.5.1 all give the
+same literal back, with the same datatype and the same text. The OWL API reads
+`007` as `7`, so that number keeps its quotes. The documentation of the method has
+a table of the numbers that are short.
+
+The value of a facet is an exception. It is short only if its datatype is also the
+one that is restricted. By the grammar, `xsd:decimal[>= 5]` has the value
+`"5"^^xsd:integer`, but the OWL API reads `"5"^^xsd:decimal`.
+
+A name that looks like a number is never written as one: `<http://example.org/2008>`
+in the default namespace is `:2008`, with or without this option.
+
 ## Long clauses
 
 The writer puts each axiom on one line. `ManchesterWriter::with_line_width` opens
