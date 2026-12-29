@@ -104,9 +104,9 @@ Class: ex:Teapot
         ex:Pot
         and ex:hasPart some (
             ex:Spout
-            and ex:madeOf some ex:Clay
+            and (ex:madeOf some ex:Clay)
             and ex:connectedTo some ex:TeapotBody
-            and ex:hasShape some (ex:Straight or ex:Curved)
+            and (ex:hasShape some (ex:Straight or ex:Curved))
         )
         and ex:hasPart exactly 1 ex:Lid
     SubClassOf: ex:hasPart some ex:Handle
@@ -155,7 +155,7 @@ DisjointClasses:
     ex:Tea and ex:hasColour value ex:Green,
     ex:Tea
         and ex:hasColour value ex:White
-        and ex:isMadeOf only ex:YoungLeaves,
+        and (ex:isMadeOf only ex:YoungLeaves),
     ex:Coffee
 
 Class: ex:Tea

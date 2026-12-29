@@ -18,7 +18,7 @@ impl<'a> Renderer<'a> {
             DataUnionOf(_) => Context::Description,
             DataIntersectionOf(_) => Context::Conjunction,
             DataComplementOf(_) => Context::Primary,
-            _ => Context::PositivePrimary,
+            _ => Context::Alone,
         };
         if precedence < context {
             let inner = self.descend(depth)?;
@@ -36,12 +36,14 @@ impl<'a> Renderer<'a> {
             DataIntersectionOf(operands) => {
                 self.boolean(operands, "and ", Context::Primary, depth, Self::range)
             }
+            // The grammar needs no brackets around `and` within `or`. In a data
+            // range the OWL API takes `or` first, and gives no error.
             DataUnionOf(operands) => {
-                self.boolean(operands, "or ", Context::Conjunction, depth, Self::range)
+                self.boolean(operands, "or ", Context::Primary, depth, Self::range)
             }
             DataComplementOf(operand) => {
                 self.push("not ")?;
-                self.range(operand, Context::PositivePrimary, self.descend(depth)?)
+                self.range(operand, Context::Alone, self.descend(depth)?)
             }
             DataOneOf(values) => {
                 self.push("{")?;
@@ -88,13 +90,7 @@ impl<'a> Renderer<'a> {
         depth: usize,
     ) -> Result<(), RenderError> {
         use ClassExpression::*;
-        let precedence = match expression {
-            ObjectUnionOf(_) => Context::Description,
-            ObjectIntersectionOf(_) => Context::Conjunction,
-            ObjectComplementOf(_) => Context::Primary,
-            _ => Context::PositivePrimary,
-        };
-        if precedence < context {
+        if needs_brackets(expression, context) {
             let inner = self.descend(depth)?;
             self.push("(")?;
             self.start(Group::Bracket);
@@ -116,7 +112,7 @@ impl<'a> Renderer<'a> {
             ),
             ObjectComplementOf(operand) => {
                 self.push("not ")?;
-                self.expression(operand, Context::PositivePrimary, self.descend(depth)?)
+                self.expression(operand, Context::Alone, self.descend(depth)?)
             }
             ObjectOneOf(individuals) => {
                 self.push("{")?;
@@ -229,7 +225,7 @@ impl<'a> Renderer<'a> {
     ) -> Result<(), RenderError> {
         self.property(property)?;
         self.push(operator)?;
-        self.expression(filler, Context::Primary, self.descend(depth)?)
+        self.expression(filler, Context::Alone, self.descend(depth)?)
     }
 
     pub(super) fn cardinality(
@@ -248,7 +244,7 @@ impl<'a> Renderer<'a> {
             return Ok(());
         }
         self.push(" ")?;
-        self.expression(filler, Context::Primary, self.descend(depth)?)
+        self.expression(filler, Context::Alone, self.descend(depth)?)
     }
 
     pub(super) fn data_quantifier(
@@ -283,5 +279,35 @@ impl<'a> Renderer<'a> {
         }
         self.push(" ")?;
         self.range(range, Context::Primary, self.descend(depth)?)
+    }
+}
+
+/// Whether `expression` has brackets in this place.
+///
+/// The grammar needs them around `or` within `and`, and around both behind
+/// `not` or as a filler. The OWL API also refuses these texts without them:
+///
+/// - behind `not` and as a filler, everything but a name or `{...}`:
+///   `not (:p some :C)`, `:p only (not :C)`;
+/// - in `and` and `or`, a restriction that ends in a data range, because the
+///   operator behind it would go on with that range: `(:d some :T) and :C`. It
+///   would read the last operand without them, but one that is last here can
+///   have an operator of an outer `or` behind it.
+const fn needs_brackets(expression: &ClassExpression, place: Context) -> bool {
+    use ClassExpression::*;
+    match (place, expression) {
+        (Context::Description, _) | (_, Named(_) | ObjectOneOf(_)) => false,
+        (Context::Alone, _)
+        | (
+            _,
+            ObjectUnionOf(_)
+            | DataSomeValuesFrom { .. }
+            | DataAllValuesFrom { .. }
+            | DataMinCardinality { .. }
+            | DataMaxCardinality { .. }
+            | DataExactCardinality { .. },
+        ) => true,
+        (_, ObjectIntersectionOf(_)) => matches!(place, Context::Primary),
+        _ => false,
     }
 }

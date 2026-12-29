@@ -63,7 +63,7 @@ async fn long_lists_are_read() {
 #[test]
 fn expressions_nest_as_deep_as_they_are_told() {
     let depth = Limits::MAX_DEPTH;
-    for (open, close, levels) in [("not (", ")", 2), ("(", ")", 1), ("<urn:p> some ", "", 1)] {
+    for (open, close, levels) in [("not (", ")", 2), ("(", ")", 1), ("<urn:p> some (", ")", 2)] {
         let nested = |count: usize| {
             let count = count / levels;
             format!("{}<urn:C>{}", open.repeat(count), close.repeat(count))

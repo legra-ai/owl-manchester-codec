@@ -564,6 +564,25 @@ It does so only in a class frame, for an annotation after `SubClassOf:`,
 frame. The declaration of `ex:Teapot` then comes twice when the text is read
 back. Give the annotations of a class first to have one frame.
 
+Brackets stand where the grammar needs them, and in three more places where the
+OWL API, and so Protégé, refuses the text or reads something else without them:
+
+```text
+SubClassOf: not (ex:hasPart some ex:Lid)
+SubClassOf: ex:hasPart some (not ex:Lid)
+SubClassOf: ex:Teapot and (ex:weight some xsd:decimal)
+SubClassOf: ex:code some ((xsd:string and ex:Short) or xsd:integer)
+```
+
+- Behind `not` and as a filler, everything has brackets but a name and `{...}`.
+- Within `and` and `or`, a restriction has them if it ends in a data range. The
+  last one could do without, but is written the same way.
+- In a data range, `and` within `or` has them. The OWL API gives no error without
+  them, but takes `or` first, and so reads another data range.
+
+Each pair counts for `RenderLimits::depth` and for the `Limits::depth` of a
+reader. So a chain such as `p some (p some (...))` counts twice for each step.
+
 Each frame header maps to a declaration. A stream from `ManchesterReader`
 declares every named frame, so it reads back to the same axioms, with one more
 declaration for each frame that was started again.
