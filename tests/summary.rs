@@ -107,7 +107,8 @@ async fn every_kind_of_frame_declares() {
 #[tokio::test]
 async fn the_second_pass_can_use_the_summary() {
     let document = "Prefix: : <urn:e:> Ontology: Class: A SubClassOf: p some B ObjectProperty: p";
-    let declared = summary(document).await.split().1;
+    let (_, declared, passed_over) = summary(document).await.split();
+    assert!(passed_over.is_nothing(), "{passed_over}");
     let mut reader = plain(document.as_bytes(), 7).with_declared_properties(
         outcome::expression_limits(),
         None,
