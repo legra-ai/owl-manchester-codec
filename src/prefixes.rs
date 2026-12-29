@@ -38,11 +38,11 @@ impl StandardPrefix {
 
     /// The prefix whose namespace `iri` starts with, and the rest of `iri`.
     pub(crate) fn split(iri: &str) -> Option<(Self, &str)> {
-        // Most names are not of W3C.
-        iri.starts_with(Self::START).then_some(())?;
-        Self::ALL
+        // Most names are not of W3C, and most that are belong to a datatype.
+        let rest = iri.strip_prefix(Self::START)?;
+        [Self::Xsd, Self::Owl, Self::Rdfs, Self::Rdf]
             .into_iter()
-            .find_map(|prefix| Some((prefix, iri.strip_prefix(prefix.namespace())?)))
+            .find_map(|prefix| Some((prefix, rest.strip_prefix(prefix.path())?)))
     }
 
     pub(crate) const fn label(self) -> &'static str {
@@ -61,6 +61,11 @@ impl StandardPrefix {
             Self::Owl => "http://www.w3.org/2002/07/owl#",
             Self::Xsd => "http://www.w3.org/2001/XMLSchema#",
         }
+    }
+
+    /// The namespace without [`Self::START`].
+    const fn path(self) -> &'static str {
+        self.namespace().split_at(Self::START.len()).1
     }
 
     /// Whether `namespace` may be declared for `label`: a standard label

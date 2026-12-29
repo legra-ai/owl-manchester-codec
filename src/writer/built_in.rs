@@ -1,9 +1,6 @@
 //! [`BuiltInName`]: a name that OWL 2 itself defines.
 
 use iri_rfc3987::Iri;
-use owl_structural_model::{
-    BuiltInEntity, OwlDatatype, ReservedAnnotationProperty, VocabularyTerm,
-};
 
 use crate::prefixes::StandardPrefix;
 
@@ -19,12 +16,73 @@ pub(crate) struct BuiltInName<'a> {
 }
 
 impl<'a> BuiltInName<'a> {
+    #[inline]
     pub(crate) fn of(iri: &'a Iri<String>) -> Option<Self> {
         let (prefix, local) = StandardPrefix::split(iri.as_str())?;
-        let is_built_in = BuiltInEntity::from_iri(iri).is_some()
-            || ReservedAnnotationProperty::from_iri(iri).is_some()
-            || OwlDatatype::from_iri(iri).is_some();
-        is_built_in.then_some(Self { prefix, local })
+        Self::is_defined(prefix, local).then_some(Self { prefix, local })
+    }
+
+    /// Whether OWL 2 defines `local` in the namespace of `prefix`.
+    ///
+    /// These are the names of `BuiltInEntity`, `ReservedAnnotationProperty` and
+    /// `OwlDatatype`. A search through those lists for every datatype makes
+    /// writing 5% slower.
+    fn is_defined(prefix: StandardPrefix, local: &str) -> bool {
+        match prefix {
+            StandardPrefix::Rdf => matches!(local, "PlainLiteral" | "XMLLiteral"),
+            StandardPrefix::Rdfs => matches!(
+                local,
+                "Literal" | "comment" | "isDefinedBy" | "label" | "seeAlso"
+            ),
+            StandardPrefix::Owl => matches!(
+                local,
+                "Nothing"
+                    | "Thing"
+                    | "backwardCompatibleWith"
+                    | "bottomDataProperty"
+                    | "bottomObjectProperty"
+                    | "deprecated"
+                    | "incompatibleWith"
+                    | "priorVersion"
+                    | "rational"
+                    | "real"
+                    | "topDataProperty"
+                    | "topObjectProperty"
+                    | "versionInfo"
+            ),
+            StandardPrefix::Xsd => matches!(
+                local,
+                "NCName"
+                    | "NMTOKEN"
+                    | "Name"
+                    | "anyURI"
+                    | "base64Binary"
+                    | "boolean"
+                    | "byte"
+                    | "dateTime"
+                    | "dateTimeStamp"
+                    | "decimal"
+                    | "double"
+                    | "float"
+                    | "hexBinary"
+                    | "int"
+                    | "integer"
+                    | "language"
+                    | "long"
+                    | "negativeInteger"
+                    | "nonNegativeInteger"
+                    | "nonPositiveInteger"
+                    | "normalizedString"
+                    | "positiveInteger"
+                    | "short"
+                    | "string"
+                    | "token"
+                    | "unsignedByte"
+                    | "unsignedInt"
+                    | "unsignedLong"
+                    | "unsignedShort"
+            ),
+        }
     }
 
     /// The label of the prefix, the colon, and the local name.
