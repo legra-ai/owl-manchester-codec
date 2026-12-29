@@ -5,22 +5,20 @@ pub(super) fn ontology_body(word: &str) -> bool {
 }
 
 pub(super) fn entity_kind(word: &str) -> Option<EntityKind> {
-    match word {
-        "Datatype:" => Some(EntityKind::Datatype),
-        "Class:" => Some(EntityKind::Class),
-        "ObjectProperty:" => Some(EntityKind::ObjectProperty),
-        "DataProperty:" => Some(EntityKind::DataProperty),
-        "AnnotationProperty:" => Some(EntityKind::AnnotationProperty),
-        "Individual:" => Some(EntityKind::NamedIndividual),
-        _ => None,
-    }
+    frame_kind(word.strip_suffix(':')?)
 }
 
-pub(super) const fn property_kind(kind: EntityKind) -> bool {
-    matches!(
-        kind,
-        EntityKind::ObjectProperty | EntityKind::DataProperty | EntityKind::AnnotationProperty
-    )
+/// What the frames with the keyword `prefix:` are about.
+pub(super) fn frame_kind(prefix: &str) -> Option<EntityKind> {
+    match prefix {
+        "Datatype" => Some(EntityKind::Datatype),
+        "Class" => Some(EntityKind::Class),
+        "ObjectProperty" => Some(EntityKind::ObjectProperty),
+        "DataProperty" => Some(EntityKind::DataProperty),
+        "AnnotationProperty" => Some(EntityKind::AnnotationProperty),
+        "Individual" => Some(EntityKind::NamedIndividual),
+        _ => None,
+    }
 }
 
 pub(super) fn miscellaneous(word: &str) -> bool {

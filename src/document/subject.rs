@@ -276,7 +276,7 @@ impl Token {
         (expression && kind == EntityKind::Class).then_some(GrammarDeviation::ClassExpressionFrame)
     }
 
-    fn is_name(&self) -> bool {
+    pub(super) fn is_name(&self) -> bool {
         match &self.kind {
             Kind::FullIri(_) => true,
             Kind::Word(word) => word.form() != WordForm::Blank,
@@ -284,8 +284,12 @@ impl Token {
         }
     }
 
+    pub(super) fn is_blank(&self) -> bool {
+        matches!(&self.kind, Kind::Word(word) if word.form() == WordForm::Blank)
+    }
+
     /// Whether a name before this token starts a class expression.
-    fn is_complex(&self) -> bool {
+    pub(super) fn is_complex(&self) -> bool {
         matches!(&self.kind, Kind::Word(word) if COMPLEX_START.contains(&word.as_str()))
     }
 }

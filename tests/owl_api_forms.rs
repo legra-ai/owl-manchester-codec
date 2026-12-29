@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex};
 
 use outcome::{expression_limits, iri, outcome, reader, same_outcome, size};
 use owl_manchester_codec::{
-    Deviation, DocumentEvent, DocumentLimits, GrammarDeviation, ManchesterReader, ReadError,
+    DeclarationFacts, Deviation, DocumentEvent, DocumentLimits, GrammarDeviation, ManchesterReader,
+    ReadError,
 };
 use owl_structural_model::{
     Annotation, AnnotationValue, Axiom, AxiomAnnotations, ClassExpression, Entity, KeyProperties,
@@ -70,6 +71,18 @@ async fn read(document: &str) -> (Vec<DocumentEvent>, Vec<Deviation>) {
         events.push(event);
     }
     drop(reader);
+    let mut found = DeclarationFacts::new();
+    for event in &events {
+        if let DocumentEvent::Axiom(axiom) = event {
+            found.observe(axiom);
+        }
+    }
+    let summary = ManchesterReader::new(document.as_bytes(), limits())
+        .with_owl_api_forms(|form| panic!("reported in the summary: {form:?}"))
+        .summary(size(1 << 16))
+        .await
+        .unwrap();
+    assert_eq!(summary.declarations(), &found);
     (
         events,
         Arc::into_inner(reported).unwrap().into_inner().unwrap(),
