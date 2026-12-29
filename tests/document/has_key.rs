@@ -121,7 +121,7 @@ async fn has_key_refuses_invalid_syntax_and_does_not_emit_a_partial_key() {
             matches!(
                 reader.next_event().await,
                 Err(ReadFailure {
-                    error: ReadError::Syntax { .. },
+                    error: ReadError::Syntax { .. } | ReadError::KeywordAsName { .. },
                     ..
                 })
             ),

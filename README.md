@@ -194,6 +194,15 @@ more than 160 characters only the first 100 and the last 60:
 unresolved object or data property <http://example.org/weight>
 ```
 
+Some faults have an error that says what to write, and points at the place
+itself, such as the bracket or the backslash:
+
+```text
+`[` is not allowed in an IRI here; write `%5B`
+`\n` is not allowed in a string; only `\"` and `\\` are allowed
+`o` is a keyword; for a name, write `:o`
+```
+
 ### Booleans without quotes
 
 The reader and the expression parsers deviate from the W3C grammar in one

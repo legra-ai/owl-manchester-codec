@@ -251,7 +251,7 @@ fn rejects_malformed_literals_before_exposing_a_range() {
         assert!(
             matches!(
                 parse_data_range(source, limits(8), resolve),
-                Err(ParseError::Syntax { .. })
+                Err(ParseError::Syntax { .. } | ParseError::StringEscape { .. })
             ),
             "{source}"
         );

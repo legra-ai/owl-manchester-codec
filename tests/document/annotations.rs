@@ -138,7 +138,7 @@ async fn refuses_bad_annotation_suffixes_and_late_imports() {
             matches!(
                 reader.next_event().await,
                 Err(ReadFailure {
-                    error: ReadError::Syntax { .. },
+                    error: ReadError::Syntax { .. } | ReadError::StringEscape { .. },
                     ..
                 })
             ),

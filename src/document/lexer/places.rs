@@ -59,6 +59,9 @@ pub(super) struct Places {
     /// The first offset the operand being read cannot reach, or 0 outside
     /// operands.
     operand_end: usize,
+    /// Where a token that crosses the end of the input buffer is refused, if
+    /// that is not its start.
+    fault: Option<DocumentPosition>,
 }
 
 impl Places {
@@ -76,6 +79,7 @@ impl Places {
             event_is_next: false,
             line_feeds,
             operand_end: 0,
+            fault: None,
         }
     }
 
@@ -218,8 +222,19 @@ impl Places {
         line.saturating_add(between.count() as u64)
     }
 
+    /// The token at `start` is refused behind its first bytes, `before`. They
+    /// may have left `buffer`, the whole input buffer.
+    pub(super) fn refuse_after(&mut self, start: usize, before: &[u8], buffer: &[u8]) {
+        self.fault = Some(self.position(start, buffer).after(before));
+    }
+
     /// The position of `offset`, given the whole input buffer.
     pub(super) fn position(&self, offset: usize, buffer: &[u8]) -> DocumentPosition {
+        if let Some(fault) = self.fault
+            && fault.byte_offset() == offset as u64
+        {
+            return fault;
+        }
         match offset.checked_sub(self.front_offset()) {
             Some(index) => self.front.after(&buffer[..index.min(buffer.len())]),
             None => DocumentPosition::new(offset as u64, self.passed_line(offset)),

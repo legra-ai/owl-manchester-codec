@@ -244,6 +244,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                     Some((Skimmed::Unread(construct), offset)) => {
                         return Err(self.unread_keyword(construct.keyword(), offset));
                     }
+                    Some((Skimmed::Prefix, offset)) => return Err(ReadError::late_prefix(offset)),
                     None => return Ok(declared),
                 },
             };

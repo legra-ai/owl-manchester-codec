@@ -345,7 +345,10 @@ async fn refuses_unsupported_or_malformed_facts_before_emission() {
             );
         } else {
             assert!(
-                matches!(error.error, ReadError::Syntax { .. }),
+                matches!(
+                    error.error,
+                    ReadError::Syntax { .. } | ReadError::KeywordAsName { .. }
+                ),
                 "{fact}: {error}"
             );
         }

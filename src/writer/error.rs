@@ -3,7 +3,7 @@ use std::{fmt, io};
 use iri_rfc3987::Iri;
 use owl_structural_model::AxiomKind;
 
-use crate::RenderError;
+use crate::{RenderError, ReportedName};
 
 /// Failure to write one document event as Manchester syntax.
 #[derive(Debug)]
@@ -65,8 +65,8 @@ impl fmt::Display for WriteError {
                 standard,
             } => write!(
                 f,
-                "prefix {name:?} always stands for <{standard}> in Manchester syntax and cannot \
-                 be declared for <{namespace}>"
+                "prefix `{name}:` always stands for <{standard}> and cannot be declared for {}",
+                ReportedName::shown(namespace)
             ),
             Self::Unsupported {
                 construct,

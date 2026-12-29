@@ -191,8 +191,8 @@ async fn a_standard_prefix_keeps_its_namespace() {
     let error = writer.write_event(&event).await.unwrap_err();
     assert_eq!(
         error.to_string(),
-        "prefix \"owl\" always stands for <http://www.w3.org/2002/07/owl#> in Manchester syntax \
-         and cannot be declared for <http://other.x/>"
+        "prefix `owl:` always stands for <http://www.w3.org/2002/07/owl#> and cannot be declared \
+         for <http://other.x/>"
     );
     let WriteError::StandardPrefix {
         name,

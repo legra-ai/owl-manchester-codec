@@ -239,17 +239,9 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
     fn operand_failure(failure: LexFailure, offset: usize, start: usize) -> ReadError {
         match failure {
             LexFailure::Utf8 => ReadError::Utf8 { offset },
-            LexFailure::Invalid(expected) => Self::operand_syntax(expected, offset, start),
-            LexFailure::Incomplete => Self::operand_syntax("Manchester token", offset, start),
-        }
-    }
-
-    fn operand_syntax(expected: &'static str, offset: usize, start: usize) -> ReadError {
-        ReadError::ClassExpression {
-            offset: start,
-            error: ParseError::Syntax {
-                expected,
-                offset: offset - start,
+            failure => ReadError::ClassExpression {
+                offset: start,
+                error: failure.in_expression(offset - start),
             },
         }
     }

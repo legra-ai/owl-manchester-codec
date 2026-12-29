@@ -162,11 +162,15 @@ impl ReadError {
             Self::DataRange { error, .. } | Self::ClassExpression { error, .. } => error.is_limit(),
             Self::Io(_)
             | Self::Syntax { .. }
+            | Self::StringEscape { .. }
+            | Self::IriCharacter { .. }
+            | Self::KeywordAsName { .. }
             | Self::Unsupported { .. }
             | Self::OwlApiForm { .. }
             | Self::AmbiguousKeyword { .. }
             | Self::Utf8 { .. }
             | Self::PrefixDeclaration { .. }
+            | Self::StandardPrefix { .. }
             | Self::UnknownPrefix { .. }
             | Self::AmbiguousPropertyRole { .. }
             | Self::UnresolvedPropertyRole { .. }
@@ -186,6 +190,9 @@ impl ParseError {
             | Self::ExpandedLimit { .. } => true,
             Self::InvalidDepth
             | Self::Syntax { .. }
+            | Self::StringEscape { .. }
+            | Self::IriCharacter { .. }
+            | Self::KeywordAsName { .. }
             | Self::Unsupported { .. }
             | Self::Unresolved { .. }
             | Self::AmbiguousProperty { .. }

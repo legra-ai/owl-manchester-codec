@@ -155,6 +155,14 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
             LexFailure::Utf8 => ReadError::Utf8 { offset },
             LexFailure::Invalid(expected) => ReadError::Syntax { expected, offset },
             LexFailure::Incomplete => ReadError::Syntax { expected, offset },
+            LexFailure::Escape { character, at } => ReadError::StringEscape {
+                character,
+                offset: offset + at,
+            },
+            LexFailure::IriCharacter { character, at } => ReadError::IriCharacter {
+                character,
+                offset: offset + at,
+            },
         }
     }
 
