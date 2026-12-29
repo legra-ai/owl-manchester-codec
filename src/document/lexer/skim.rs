@@ -38,11 +38,13 @@ pub(in crate::document) enum Skimmed {
     /// The start of a construct that this crate does not read. Its tokens
     /// need not be Manchester tokens.
     Unread(UnreadConstruct),
+    /// A `Prefix:`, which can stand only before `Ontology:`.
+    Prefix,
 }
 
 impl<R: AsyncRead + Unpin> Lexer<R> {
     /// Read the tokens up to and including the next keyword of a frame that is
-    /// `sought`, or a construct that is not read. Gives also the offset of the
+    /// `sought`, or something that is refused there. Gives also the offset of the
     /// last token. `None` at the end.
     ///
     /// No name can be written like these, so one is always the start of a
@@ -87,6 +89,9 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
         let prefix = name.prefix();
         if let Some(construct) = UnreadConstruct::of(prefix) {
             return Some(Skimmed::Unread(construct));
+        }
+        if prefix == "Prefix" {
+            return Some(Skimmed::Prefix);
         }
         sought.frame(prefix).map(Skimmed::Frame)
     }

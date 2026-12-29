@@ -1,5 +1,6 @@
 //! Bounded OWL 2 Manchester editor codecs and an async document reader.
 
+mod advice;
 mod budget;
 mod class_expression;
 mod data_range;

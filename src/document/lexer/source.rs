@@ -248,7 +248,11 @@ impl<R: AsyncRead + Unpin> Source<R> {
                     self.consume(used - held);
                     return Ok(Ok(token));
                 }
-                failure => return Ok(failure),
+                Err(failure) => {
+                    let before = &self.spill[..failure.at()];
+                    self.places.refuse_after(start, before, self.input.whole());
+                    return Ok(Err(failure));
+                }
             }
         }
     }

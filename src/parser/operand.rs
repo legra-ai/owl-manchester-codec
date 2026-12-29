@@ -111,7 +111,10 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
         let offset = token.offset;
         match token.kind {
             Kind::Full(iri) => self.resolve_iri(iri, role, offset),
-            Kind::Word(word) if reserved(word) => Err(ParseError::Unsupported { offset }),
+            Kind::Word(word) if reserved(word) => Err(ParseError::KeywordAsName {
+                keyword: word.to_owned(),
+                offset,
+            }),
             Kind::Word(word) => self.resolve_name(Name::Short(word), role, offset),
             Kind::Prefixed { text, colon } => {
                 let name = AbbreviatedIri::lexed(text, colon).ok_or(ParseError::Syntax {

@@ -459,7 +459,7 @@ async fn a_malformed_form_is_an_error_at_its_place() {
         ),
         (
             "DataProperty: inverse (:p)",
-            "expected Manchester IRI",
+            "`inverse` cannot stand here",
             "inverse",
         ),
         ("Class: _:b some :A", "expected", "_:b"),

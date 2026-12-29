@@ -127,10 +127,7 @@ async fn header_errors_have_a_position() {
         ("\n§", "Syntax"),
         ("\n§Class: A", "Syntax"),
         ("Prefix: §a:b <urn:x>", "PrefixDeclaration"),
-        (
-            "Prefix:\n§owl: # not this one\n\n<urn:x>",
-            "PrefixDeclaration",
-        ),
+        ("Prefix:\n§owl: # not this one\n\n<urn:x>", "StandardPrefix"),
         (
             "Prefix: a: <urn:a>\nPrefix: §a:\n<urn:b>",
             "PrefixDeclaration",

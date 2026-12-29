@@ -7,10 +7,10 @@ use super::keyword::UnreadConstruct;
 use super::lexer::WordForm;
 use super::{DocumentEvent, Kind, ManchesterReader, ReadError, Stage, Token, ontology_body};
 use crate::{
-    Name,
+    Name, ReportedName,
     data_range::datatype_keyword,
     event_budget::Exceeded,
-    prefixes::{AbbreviatedIri, DocumentPrefixes},
+    prefixes::{AbbreviatedIri, DocumentPrefixes, StandardPrefix},
     reserved,
 };
 
@@ -46,6 +46,16 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             });
         };
         let namespace = self.full_iri(value, token.offset)?;
+        if let Some(standard) = StandardPrefix::of(name)
+            && standard.namespace() != namespace.as_str()
+        {
+            return Err(ReadError::StandardPrefix {
+                name: name.to_owned(),
+                namespace: Box::new(ReportedName::Iri(namespace)),
+                standard: standard.namespace(),
+                offset,
+            });
+        }
         self.prefixes
             .declare(name, namespace.clone())
             .map_err(|_| ReadError::PrefixDeclaration { offset })?;
@@ -128,6 +138,11 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 self.charge(iri.as_str().len(), offset)?;
                 Ok(iri)
             }
+            // One such as `Class:` cannot be meant as a name.
+            Kind::Word(word) if !word.ends_with(':') => Err(ReadError::KeywordAsName {
+                keyword: word.into_string(),
+                offset,
+            }),
             _ => Err(ReadError::Syntax {
                 expected: "Manchester IRI",
                 offset,
@@ -136,10 +151,14 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
     }
 
     /// The error for `word` at `offset` if it starts a construct that this
-    /// crate does not read.
+    /// crate does not read, or a prefix declaration after `Ontology:`.
     #[inline]
     pub(super) fn unread_construct(&self, word: &str, offset: usize) -> Option<ReadError> {
-        let construct = UnreadConstruct::of(word.strip_suffix(':')?)?;
+        let prefix = word.strip_suffix(':')?;
+        if prefix == "Prefix" {
+            return Some(ReadError::late_prefix(offset));
+        }
+        let construct = UnreadConstruct::of(prefix)?;
         Some(self.unread_keyword(construct.keyword(), offset))
     }
 

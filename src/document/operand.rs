@@ -138,6 +138,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
         move |word| {
             ontology_body(word)
                 || frame.is_some_and(|kind| frame_clause(kind, word))
+                || word == "Prefix:"
                 || word
                     .strip_suffix(':')
                     .and_then(UnreadConstruct::of)

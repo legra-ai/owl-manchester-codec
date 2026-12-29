@@ -42,6 +42,15 @@ impl ReportedName {
         }
     }
 
+    /// `iri` as the text of an error has it.
+    pub(crate) fn shown(iri: &Iri<String>) -> impl fmt::Display {
+        fmt::from_fn(move |f| {
+            f.write_str("<")?;
+            Self::limited(iri.as_str(), f)?;
+            f.write_str(">")
+        })
+    }
+
     /// Write `name`, or its start and end if it is long.
     fn limited(name: &str, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let boundary = |at: Option<(usize, char)>| at.map_or(0, |(at, _)| at);
@@ -58,11 +67,7 @@ impl ReportedName {
 impl fmt::Display for ReportedName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Iri(iri) => {
-                f.write_str("<")?;
-                Self::limited(iri.as_str(), f)?;
-                f.write_str(">")
-            }
+            Self::Iri(iri) => Self::shown(iri).fmt(f),
             Self::Written(name) => Self::limited(name, f),
         }
     }

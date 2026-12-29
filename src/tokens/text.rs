@@ -5,7 +5,7 @@ use rdf_winnow::owl::{ManchesterPunctuation, owl_comment};
 use winnow::Partial;
 use winnow::stream::{Offset, Stream, StreamIsPartial};
 
-use super::{LexFailure, Lexeme, TokenBuffer};
+use super::{Lexeme, TokenBuffer};
 use crate::ParseError;
 
 /// Where `<` and `>` are facet comparators: inside `[` … `]`, except right
@@ -49,15 +49,8 @@ impl TokenBuffer {
                 return Ok(());
             }
             let offset = input.offset_from(&start);
-            let lexeme = Lexeme::read(&mut input, facets.active()).map_err(|failure| {
-                ParseError::Syntax {
-                    expected: match failure {
-                        LexFailure::Invalid(expected) => expected,
-                        LexFailure::Incomplete | LexFailure::Utf8 => "Manchester token",
-                    },
-                    offset,
-                }
-            })?;
+            let lexeme = Lexeme::read(&mut input, facets.active())
+                .map_err(|failure| failure.in_expression(offset))?;
             facets.follow(&lexeme);
             self.push(lexeme, offset);
         }

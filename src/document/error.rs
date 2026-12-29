@@ -3,7 +3,7 @@ use std::{fmt, io};
 use owl_structural_model::DeclarationLookupError;
 
 use super::GrammarDeviation;
-use crate::{ParseError, ReportedName};
+use crate::{ParseError, ReportedName, advice::Advice};
 
 /// Manchester syntax, support, resource, or source failure.
 ///
@@ -14,6 +14,22 @@ pub enum ReadError {
     Io(io::Error),
     Syntax {
         expected: &'static str,
+        offset: usize,
+    },
+    /// A backslash before `character` in a string. Only `\"` and `\\` are
+    /// allowed.
+    StringEscape {
+        character: char,
+        offset: usize,
+    },
+    /// A character of a full IRI that has to be written with `%`, such as `[`.
+    IriCharacter {
+        character: char,
+        offset: usize,
+    },
+    /// A keyword, such as `o`, where a name has to stand.
+    KeywordAsName {
+        keyword: String,
         offset: usize,
     },
     Unsupported {
@@ -47,6 +63,16 @@ pub enum ReadError {
         offset: usize,
     },
     PrefixDeclaration {
+        offset: usize,
+    },
+    /// The grammar pre-defines `rdf:`, `rdfs:`, `owl:` and `xsd:`, so none of
+    /// them can be declared for another namespace.
+    StandardPrefix {
+        name: String,
+        /// The namespace that the document gives.
+        namespace: Box<ReportedName>,
+        /// The one that the prefix always has.
+        standard: &'static str,
         offset: usize,
     },
     UnknownPrefix {
@@ -124,6 +150,14 @@ impl ReadError {
         Self::event_limit(offset, &error).unwrap_or(Self::DataRange { offset, error })
     }
 
+    /// A `Prefix:` at `offset`, after `Ontology:`.
+    pub(super) const fn late_prefix(offset: usize) -> Self {
+        Self::Syntax {
+            expected: "every `Prefix:` before `Ontology:`",
+            offset,
+        }
+    }
+
     /// An operand shares the limit of its event.
     fn event_limit(start: usize, error: &ParseError) -> Option<Self> {
         match *error {
@@ -149,6 +183,9 @@ impl ReadError {
                 ..
             } => None,
             Self::Syntax { offset, .. }
+            | Self::StringEscape { offset, .. }
+            | Self::IriCharacter { offset, .. }
+            | Self::KeywordAsName { offset, .. }
             | Self::Unsupported { offset, .. }
             | Self::OwlApiForm { offset, .. }
             | Self::AmbiguousKeyword { offset, .. }
@@ -156,6 +193,7 @@ impl ReadError {
             | Self::TokenLimit { offset, .. }
             | Self::PrefixLimit { offset, .. }
             | Self::PrefixDeclaration { offset }
+            | Self::StandardPrefix { offset, .. }
             | Self::UnknownPrefix { offset, .. }
             | Self::AmbiguousPropertyRole { offset, .. }
             | Self::UnresolvedPropertyRole { offset, .. }
@@ -177,6 +215,9 @@ impl fmt::Display for ReadError {
         match self {
             Self::Io(error) => write!(f, "Manchester input failed: {error}"),
             Self::Syntax { expected, .. } => write!(f, "expected {expected}"),
+            Self::StringEscape { character, .. } => Advice::Escape(*character).fmt(f),
+            Self::IriCharacter { character, .. } => Advice::IriCharacter(*character).fmt(f),
+            Self::KeywordAsName { keyword, .. } => Advice::Keyword(keyword).fmt(f),
             Self::Unsupported { keyword, .. } => {
                 write!(f, "unsupported Manchester production {keyword:?}")
             }
@@ -201,6 +242,16 @@ impl fmt::Display for ReadError {
             Self::PrefixDeclaration { .. } => {
                 f.write_str("invalid, duplicate, or conflicting prefix declaration")
             }
+            Self::StandardPrefix {
+                name,
+                namespace,
+                standard,
+                ..
+            } => write!(
+                f,
+                "prefix `{name}:` always stands for <{standard}> and cannot be declared for \
+                 {namespace}"
+            ),
             Self::UnknownPrefix { name, .. } => write!(f, "undeclared prefix {name:?}"),
             Self::AmbiguousPropertyRole { property, .. } => write!(
                 f,

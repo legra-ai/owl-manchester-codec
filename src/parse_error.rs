@@ -3,7 +3,7 @@ use std::fmt;
 use iri_rfc3987::Iri;
 use owl_structural_model::StructuralModelError;
 
-use crate::{Limits, NameRole, ReportedName};
+use crate::{Limits, NameRole, ReportedName, advice::Advice};
 
 /// Parse failures carry source byte offsets where applicable.
 #[derive(Debug)]
@@ -22,6 +22,22 @@ pub enum ParseError {
     },
     Syntax {
         expected: &'static str,
+        offset: usize,
+    },
+    /// A backslash before `character` in a string. Only `\"` and `\\` are
+    /// allowed.
+    StringEscape {
+        character: char,
+        offset: usize,
+    },
+    /// A character of a full IRI that has to be written with `%`, such as `[`.
+    IriCharacter {
+        character: char,
+        offset: usize,
+    },
+    /// A keyword, such as `o`, where a name has to stand.
+    KeywordAsName {
+        keyword: String,
         offset: usize,
     },
     Unsupported {
@@ -80,6 +96,9 @@ impl ParseError {
             Self::IriLimit { offset, .. }
             | Self::DepthLimit { offset, .. }
             | Self::Syntax { offset, .. }
+            | Self::StringEscape { offset, .. }
+            | Self::IriCharacter { offset, .. }
+            | Self::KeywordAsName { offset, .. }
             | Self::Unsupported { offset }
             | Self::Unresolved { offset, .. }
             | Self::AmbiguousProperty { offset, .. }
@@ -123,6 +142,9 @@ impl fmt::Display for Reason<'_> {
                 write!(f, "expression exceeds nesting limit {limit}")
             }
             ParseError::Syntax { expected, .. } => write!(f, "expected {expected}"),
+            ParseError::StringEscape { character, .. } => Advice::Escape(*character).fmt(f),
+            ParseError::IriCharacter { character, .. } => Advice::IriCharacter(*character).fmt(f),
+            ParseError::KeywordAsName { keyword, .. } => Advice::Keyword(keyword).fmt(f),
             ParseError::Unsupported { .. } => f.write_str("unsupported Manchester construct"),
             ParseError::Unresolved { name, role, .. } => {
                 write!(f, "unresolved {role:?} name {name}")

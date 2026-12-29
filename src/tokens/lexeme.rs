@@ -9,6 +9,8 @@ use rdf_winnow::{Input, RdfResult, blank_node_label, lang_tag};
 use winnow::error::{ErrMode, StrContext};
 use winnow::stream::{Stream, StreamIsPartial};
 
+use crate::ParseError;
+
 /// A token as lexed, borrowing from the input window.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Lexeme<'a> {
@@ -30,6 +32,48 @@ pub(crate) enum LexFailure {
     Invalid(&'static str),
     /// The token's bytes are not UTF-8.
     Utf8,
+    /// A backslash, `at` bytes into the token, before a character that is not
+    /// escaped in a string.
+    Escape { character: char, at: usize },
+    /// A character, `at` bytes into the token, that has to be written with `%`.
+    IriCharacter { character: char, at: usize },
+}
+
+impl LexFailure {
+    /// The failure that `why` finds, if this one only says what was expected.
+    fn explained(self, why: impl FnOnce() -> Option<Self>) -> Self {
+        match self {
+            Self::Invalid(_) => why().unwrap_or(self),
+            _ => self,
+        }
+    }
+
+    /// The bytes of the token before the place that is refused.
+    pub(crate) const fn at(self) -> usize {
+        match self {
+            Self::Escape { at, .. } | Self::IriCharacter { at, .. } => at,
+            Self::Incomplete | Self::Invalid(_) | Self::Utf8 => 0,
+        }
+    }
+
+    /// The error of an expression in which the token starts at `offset`.
+    pub(crate) fn in_expression(self, offset: usize) -> ParseError {
+        match self {
+            Self::Invalid(expected) => ParseError::Syntax { expected, offset },
+            Self::Incomplete | Self::Utf8 => ParseError::Syntax {
+                expected: "Manchester token",
+                offset,
+            },
+            Self::Escape { character, at } => ParseError::StringEscape {
+                character,
+                offset: offset + at,
+            },
+            Self::IriCharacter { character, at } => ParseError::IriCharacter {
+                character,
+                offset: offset + at,
+            },
+        }
+    }
 }
 
 impl<'a> Lexeme<'a> {
@@ -37,7 +81,7 @@ impl<'a> Lexeme<'a> {
     /// whitespace. With `facets`, `<` and `>` are facet comparators, as
     /// inside a datatype restriction; elsewhere `<` opens a full IRI.
     pub(crate) fn read(input: &mut Input<'a>, facets: bool) -> Result<Self, LexFailure> {
-        let window: &[u8] = input;
+        let window: &'a [u8] = **input;
         let (Some(&first), second) = (window.first(), window.get(1).copied()) else {
             return Err(if input.is_partial() {
                 LexFailure::Incomplete
@@ -46,10 +90,14 @@ impl<'a> Lexeme<'a> {
             });
         };
         match first {
-            b'"' => Self::attempt(quoted_string(input), "closing quotation mark").map(Self::Quoted),
-            b'<' if !facets => {
-                Self::attempt(full_iri(input), "absolute RFC 3987 IRI").map(Self::Full)
-            }
+            b'"' => Self::attempt(quoted_string(input), "closing quotation mark")
+                .map(Self::Quoted)
+                .map_err(|failure| {
+                    failure.explained(|| LexFailure::in_string(window, input.is_partial()))
+                }),
+            b'<' if !facets => Self::attempt(full_iri(input), "absolute RFC 3987 IRI")
+                .map(Self::Full)
+                .map_err(|failure| failure.explained(|| LexFailure::in_full_iri(window))),
             b'@' => Self::language(input),
             b',' | b'(' | b')' | b'{' | b'}' | b'[' | b']' | b'^' | b'<' | b'>' => {
                 Self::attempt(manchester_punctuation(input), "datatype marker ^^")

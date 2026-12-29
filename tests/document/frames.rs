@@ -112,7 +112,7 @@ async fn refuses_missing_frame_names_late_imports_and_anonymous_individuals() {
             match reader.next_event().await {
                 Ok(Some(DocumentEvent::Axiom(_))) => {}
                 Err(ReadFailure {
-                    error: ReadError::Syntax { .. },
+                    error: ReadError::Syntax { .. } | ReadError::KeywordAsName { .. },
                     ..
                 }) => break,
                 result => panic!("{input}: unexpected event {result:?}"),
