@@ -562,10 +562,11 @@ Individual: ex:teapot
     Facts: ex:code "007"^^xsd:integer
 ```
 
-It is safe if the grammar of W3C, this crate and the OWL API 5.5.1 all give the
-same literal back, with the same datatype and the same text. The OWL API reads
-`007` as `7`, so that number keeps its quotes. The documentation of the method has
-a table of the numbers that are short.
+It is safe if the grammar of W3C, this crate and the OWL API all give the same
+literal back, with the same datatype and the same text. The OWL API reads `007` as
+`7`, so that number keeps its quotes. So does a float with an exponent, because it
+gives `1.0E11` another text before Java 19. The documentation of the method has a
+table of the numbers that are short.
 
 The value of a facet is an exception. It is short only if its datatype is also the
 one that is restricted. By the grammar, `xsd:decimal[>= 5]` has the value

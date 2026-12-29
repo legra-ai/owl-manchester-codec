@@ -85,15 +85,19 @@ impl<W: AsyncWrite + Unpin> ManchesterWriter<W> {
     /// Write a number without quotes, as `5` for `"5"^^xsd:integer`, where that
     /// is safe. Without this, every number has quotes and its datatype.
     ///
-    /// It is safe if the grammar of W3C, this crate and the OWL API 5.5.1 all
-    /// give the same literal back, with the same datatype and lexical form:
+    /// It is safe if the grammar of W3C, this crate and the OWL API all give the
+    /// same literal back, with the same datatype and lexical form:
     ///
     /// | Datatype | Short | Keeps its quotes |
     /// | --- | --- | --- |
     /// | `xsd:integer` | `5`, `-5`, from -2147483648 to 2147483647 | `+5`, `05`, `-0`: the OWL API reads `5`, `5` and `0`. `3000000000`: it reads a decimal |
     /// | `xsd:decimal` | `1.5`, `+1.5`, `01.50`: digits on both sides of the point | `5`: an integer. `.5` and `5.`: not in the grammar |
-    /// | `xsd:float` | `5.0f`, `0.001f`, `1.0E7f`: the text that Java gives the number, with at most six digits | `5`, `+5.0`, `.5`, `1.50`, `1e3`: the OWL API reads `5.0`, `5.0`, `0.5`, `1.5` and `1000.0`. `INF`, `NaN`: not in the grammar |
+    /// | `xsd:float` | `5.0f`, `0.001f`, `1234560.0f`: the text that Java gives the number, from 0.001 to 9999999, with at most six digits | `5`, `+5.0`, `.5`, `1.50`, `1e3`: the OWL API reads `5.0`, `5.0`, `0.5`, `1.5` and `1000.0`. `1.0E11`: before Java 19 it reads `9.9999998E10`. `INF`, `NaN`: not in the grammar |
     /// | Any other, such as `xsd:double` | | All: there is no short form |
+    ///
+    /// This was tried with the OWL API 4.5.29, 5.1.20 and 5.5.1 on Java 8 (not
+    /// 5.5.1), 11, 17, 22 and 27. The text of every float that is short was also
+    /// tried in Java itself, on these and on 21.
     ///
     /// The value of a facet is an exception. It is short only if its datatype is
     /// also the one that is restricted, as in `xsd:decimal[>= 1.5]`. By the

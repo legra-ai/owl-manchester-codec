@@ -37,9 +37,8 @@ const SHORT: &[(&str, &str, &str)] = &[
     ("0.001", "float", "0.001f"),
     ("123.456", "float", "123.456f"),
     ("1234560.0", "float", "1234560.0f"),
-    ("1.0E7", "float", "1.0E7f"),
-    ("1.5E-5", "float", "1.5E-5f"),
-    ("-1.23456E37", "float", "-1.23456E37f"),
+    ("9999990.0", "float", "9999990.0f"),
+    ("0.00123456", "float", "0.00123456f"),
 ];
 
 /// Literals that keep their quotes: W3C's grammar, this reader or the OWL API
@@ -81,6 +80,15 @@ const QUOTED: &[(&str, &str)] = &[
     ("10000000.0", "float"),
     ("16777217.0", "float"),
     ("1.234567", "float"),
+    // Java writes these so, but before version 19 not all of them.
+    ("1.0E7", "float"),
+    ("1.0E10", "float"),
+    ("1.0E11", "float"),
+    ("3.0E10", "float"),
+    ("2.0E12", "float"),
+    ("-8.0E17", "float"),
+    ("1.5E-5", "float"),
+    ("-1.23456E37", "float"),
     ("1e3", "float"),
     ("1.0E3", "float"),
     ("1.0E-3", "float"),

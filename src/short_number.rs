@@ -4,8 +4,7 @@ use owl_structural_model::{OwlDatatype, OwlLiteral};
 use rdf_structural_model::LiteralFacets;
 
 /// A number whose text without quotes is the same literal, with the same datatype
-/// and lexical form, by the grammar of W3C, for this crate and for the OWL API
-/// 5.5.1.
+/// and lexical form, by the grammar of W3C, for this crate and for the OWL API.
 ///
 /// The grammar keeps the text of every number. The OWL API keeps that of a
 /// decimal, but it reads an integer and a float as a value and forms the text
@@ -62,42 +61,21 @@ impl<'a> ShortNumber<'a> {
             .is_some_and(|(whole, fraction)| Self::is_digits(whole) && Self::is_digits(fraction))
     }
 
-    /// The text that Java forms for a float: `0.001` to `9999999.0`, and beyond
-    /// that `1.0E7` or `1.5E-5`. With at most six digits, no other text is
-    /// shorter for the same float.
+    /// The text that Java forms for a float from a thousandth to 9999999, such
+    /// as `0.001` or `5.0`. With at most six digits, every version forms the same
+    /// one. Outside that range Java writes an exponent, and there the versions
+    /// before 19 differ: they form `9.9999998E10` for `1.0E11`.
     fn is_float(text: &str) -> bool {
         let text = text.strip_prefix('-').unwrap_or(text);
-        let (mantissa, exponent) = match text.split_once('E') {
-            Some((mantissa, exponent)) => (mantissa, Some(exponent)),
-            None => (text, None),
-        };
-        let Some((whole, fraction)) = mantissa.split_once('.') else {
-            return false;
-        };
-        if !Self::is_plain(whole)
-            || !Self::is_digits(fraction)
-            || (fraction.len() > 1 && fraction.ends_with('0'))
-        {
-            return false;
-        }
-        if mantissa == "0.0" {
-            return exponent.is_none();
-        }
-        if Self::significant(whole, fraction) > Self::FLOAT_DIGITS {
-            return false;
-        }
-        match exponent {
-            // From a thousandth on, and with at most seven digits before the
-            // point.
-            None => whole.len() <= 7 && (whole != "0" || !fraction.starts_with("000")),
-            // The normal floats, without the last power of ten on either side.
-            Some(exponent) => {
-                whole.len() == 1
-                    && whole != "0"
-                    && Self::is_plain(exponent.strip_prefix('-').unwrap_or(exponent))
-                    && matches!(exponent.parse::<i8>(), Ok(-37..=-4 | 7..=37))
-            }
-        }
+        text == "0.0"
+            || text.split_once('.').is_some_and(|(whole, fraction)| {
+                Self::is_plain(whole)
+                    && whole.len() <= 7
+                    && Self::is_digits(fraction)
+                    && (fraction.len() == 1 || !fraction.ends_with('0'))
+                    && (whole != "0" || !fraction.starts_with("000"))
+                    && matches!(Self::significant(whole, fraction), 1..=Self::FLOAT_DIGITS)
+            })
     }
 
     /// How many digits are left without the zeros at both ends.
