@@ -1,6 +1,6 @@
 use iri_rfc3987::Iri;
 use owl_structural_model::{Annotation, AnnotationValue, AxiomAnnotations, Individual, OwlLiteral};
-use rdf_structural_model::LanguageTag;
+use rdf_structural_model::{LanguageTag, RDF_PLAIN_LITERAL};
 use tokio::io::AsyncRead;
 
 use super::{DocumentEvent, Kind, ManchesterReader, ReadError, Stage, Token};
@@ -182,6 +182,9 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 }
                 let token = self.required("literal datatype").await?;
                 let datatype = self.resolve_datatype(token)?;
+                if datatype.as_str() == RDF_PLAIN_LITERAL {
+                    return Ok(OwlLiteral::from_plain_literal(lexical));
+                }
                 OwlLiteral::typed(lexical, datatype).map_err(|_| ReadError::Syntax {
                     expected: "datatype without language or direction facets",
                     offset: adjacent,

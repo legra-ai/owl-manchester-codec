@@ -1,6 +1,6 @@
 use iri_rfc3987::Iri;
 use owl_structural_model::{Individual, ObjectPropertyExpression, OwlDatatype, OwlLiteral};
-use rdf_structural_model::LiteralFacets;
+use rdf_structural_model::{LiteralFacets, RDF_PLAIN_LITERAL};
 
 use super::{Group, Layout, RenderError, RenderLimits};
 use crate::{Limits, prefixes::LOCAL_GRAMMAR, writer::WriterPrefixes};
@@ -99,6 +99,14 @@ impl<'a> Renderer<'a> {
     }
 
     pub(crate) fn literal(&mut self, value: &OwlLiteral) -> Result<(), RenderError> {
+        // The short form says the same: `"tea"@en`.
+        let plain;
+        let value = if value.metadata().datatype().as_str() == RDF_PLAIN_LITERAL {
+            plain = OwlLiteral::from_plain_literal(value.lexical());
+            &plain
+        } else {
+            value
+        };
         let metadata = value.metadata();
         self.check_iri(metadata.datatype())?;
         self.push("\"")?;
