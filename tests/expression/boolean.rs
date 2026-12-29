@@ -53,7 +53,7 @@ fn reads_grouped_inverse_restriction_with_full_iri_and_comment() {
 fn rejects_type_mismatch_and_never_reinterprets_explicit_iri() {
     assert!(matches!(
         parse_class_expression("Person some Doctor", options(16), resolve),
-        Err(ParseError::UnresolvedProperty { offset: 0 })
+        Err(ParseError::UnresolvedProperty { offset: 0, .. })
     ));
     assert!(matches!(
         parse_class_expression("<urn:explicit>", options(16), |_, _| Some(iri(

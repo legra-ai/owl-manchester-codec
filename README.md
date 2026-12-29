@@ -186,6 +186,14 @@ fn with_imports<R: AsyncRead + Unpin>(
 A property that is declared nowhere is an error with its place either way. A
 reader without a resolver refuses such expressions with a typed error.
 
+The error has the name: `UnresolvedProperty { property, offset }`, with the full
+IRI as `property.iri()`. The text of the error has it too, but of a name with
+more than 160 characters only the first 100 and the last 60:
+
+```text
+unresolved object or data property <http://example.org/weight>
+```
+
 ### Booleans without quotes
 
 The reader and the expression parsers deviate from the W3C grammar in one
@@ -461,8 +469,8 @@ once should set a lower limit than the default.
 
 The number of events has no limit, and neither has the length of the document:
 limit the source for that. Text in an error, such as an unknown prefix, is at
-most one token. Time is proportional to the length of the document after
-expansion, also when it arrives a byte at a time.
+most one token, or the full IRI of one name. Time is proportional to the length
+of the document after expansion, also when it arrives a byte at a time.
 
 `ReadFailure` is what the reader returns when it fails: the `ReadError`, and the
 byte offset and line of the place it reports, whatever the reads of the source

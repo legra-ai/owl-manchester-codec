@@ -85,7 +85,8 @@ fn resolves_fixed_datatypes_without_allowing_rebinding() {
         parse_data_range("ex:Unknown", limits(0), resolve),
         Err(ParseError::Unresolved {
             role: NameRole::Datatype,
-            offset: 0
+            offset: 0,
+            ..
         })
     ));
 }

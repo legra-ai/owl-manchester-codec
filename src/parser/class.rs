@@ -5,7 +5,7 @@ use owl_structural_model::{
 
 use super::head::{Flat, Head};
 use super::{Kind, Parser, PrimaryForm, Restriction, Token};
-use crate::{Name, NameRole, ParseError};
+use crate::{Name, NameRole, ParseError, ReportedName};
 
 impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
     /// The name that is the whole expression, as in most axioms. Its class
@@ -238,8 +238,8 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
             return self.object_restriction(restriction, property, depth, operator.offset);
         }
 
-        let object = self.property_role(property, NameRole::ObjectProperty)?;
-        let data = self.property_role(property, NameRole::DataProperty)?;
+        let object = self.try_resolve(property, NameRole::ObjectProperty)?;
+        let data = self.try_resolve(property, NameRole::DataProperty)?;
         match (object, data) {
             (Some(iri), None) => self.object_restriction(
                 restriction,
@@ -250,24 +250,14 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
             (None, Some(iri)) => self
                 .data_restriction(restriction, iri, depth, operator.offset)
                 .map(Flat::Complete),
-            (Some(_), Some(_)) => Err(ParseError::AmbiguousProperty {
+            (Some(iri), Some(_)) => Err(ParseError::AmbiguousProperty {
+                property: Box::new(ReportedName::Iri(iri)),
                 offset: property.offset,
             }),
             (None, None) => Err(ParseError::UnresolvedProperty {
+                property: Self::reported(property),
                 offset: property.offset,
             }),
-        }
-    }
-
-    pub(crate) fn property_role(
-        &mut self,
-        property: Token<'a>,
-        role: NameRole,
-    ) -> Result<Option<Iri<String>>, ParseError> {
-        match self.resolve(property, role) {
-            Ok(iri) => Ok(Some(iri)),
-            Err(ParseError::Unresolved { .. }) => Ok(None),
-            Err(error) => Err(error),
         }
     }
 

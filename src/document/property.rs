@@ -10,7 +10,7 @@ use super::{
     operand::{AnnotatedClass, CapturedOperand},
     resolve_document_name, unannotated_list_operand,
 };
-use crate::{ParseError, parse_data_range_tokens};
+use crate::{Name, ParseError, parse_data_range_tokens};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum PropertyDescriptionClause {
@@ -317,7 +317,12 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 |name, _| resolve_document_name(&self.prefixes, name),
                 &mut self.event_budget,
             )
-            .map_err(|error| ReadError::data_range(operand.offset, error))?;
+            .map_err(|error| {
+                let error = error.with_full_name(|name| {
+                    resolve_document_name(&self.prefixes, Name::Short(name))
+                });
+                ReadError::data_range(operand.offset, error)
+            })?;
             return Ok((annotations, range, operand.offset, operand.boundary));
         }
 

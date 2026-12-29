@@ -1,8 +1,9 @@
 use std::fmt;
 
+use iri_rfc3987::Iri;
 use owl_structural_model::StructuralModelError;
 
-use crate::{Limits, NameRole};
+use crate::{Limits, NameRole, ReportedName};
 
 /// Parse failures carry source byte offsets where applicable.
 #[derive(Debug)]
@@ -26,14 +27,20 @@ pub enum ParseError {
     Unsupported {
         offset: usize,
     },
+    /// The resolver of names gave no IRI for `name` in this role.
     Unresolved {
+        name: Box<ReportedName>,
         role: NameRole,
         offset: usize,
     },
+    /// Both an object and a data property.
     AmbiguousProperty {
+        property: Box<ReportedName>,
         offset: usize,
     },
+    /// Neither an object nor a data property, as far as is known.
     UnresolvedProperty {
+        property: Box<ReportedName>,
         offset: usize,
     },
     ResolutionMismatch {
@@ -49,6 +56,21 @@ pub enum ParseError {
 }
 
 impl ParseError {
+    /// The same error with the full IRI of its name, if `expand` gives it.
+    #[cold]
+    pub(crate) fn with_full_name(
+        mut self,
+        expand: impl FnOnce(&str) -> Option<Iri<String>>,
+    ) -> Self {
+        if let Self::Unresolved { name, .. }
+        | Self::AmbiguousProperty { property: name, .. }
+        | Self::UnresolvedProperty { property: name, .. } = &mut self
+        {
+            name.expand(expand);
+        }
+        self
+    }
+
     /// The byte of the input at which parsing failed, if the error is about
     /// one place. `DocumentPosition::START.after(&input.as_bytes()[..offset])`
     /// tells its line.
@@ -60,8 +82,8 @@ impl ParseError {
             | Self::Syntax { offset, .. }
             | Self::Unsupported { offset }
             | Self::Unresolved { offset, .. }
-            | Self::AmbiguousProperty { offset }
-            | Self::UnresolvedProperty { offset }
+            | Self::AmbiguousProperty { offset, .. }
+            | Self::UnresolvedProperty { offset, .. }
             | Self::ResolutionMismatch { offset }
             | Self::ExpandedLimit { offset, .. } => Some(*offset),
             Self::InputLimit { .. } | Self::InvalidDepth | Self::Structure(_) => None,
@@ -102,12 +124,15 @@ impl fmt::Display for Reason<'_> {
             }
             ParseError::Syntax { expected, .. } => write!(f, "expected {expected}"),
             ParseError::Unsupported { .. } => f.write_str("unsupported Manchester construct"),
-            ParseError::Unresolved { role, .. } => write!(f, "unresolved {role:?} name"),
-            ParseError::AmbiguousProperty { .. } => {
-                f.write_str("both object and data property roles confirmed")
+            ParseError::Unresolved { name, role, .. } => {
+                write!(f, "unresolved {role:?} name {name}")
             }
-            ParseError::UnresolvedProperty { .. } => {
-                f.write_str("unresolved object or data property")
+            ParseError::AmbiguousProperty { property, .. } => write!(
+                f,
+                "both object and data property roles confirmed for {property}"
+            ),
+            ParseError::UnresolvedProperty { property, .. } => {
+                write!(f, "unresolved object or data property {property}")
             }
             ParseError::ResolutionMismatch { .. } => f.write_str("resolver changed a fixed IRI"),
             ParseError::ExpandedLimit { limit, .. } => write!(

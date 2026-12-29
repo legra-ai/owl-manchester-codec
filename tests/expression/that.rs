@@ -59,7 +59,8 @@ fn that_requires_a_class_head_and_restrictions_for_each_conjunct() {
         parse_class_expression("hasChild that hasChild Self", options(16), resolve),
         Err(ParseError::Unresolved {
             role: NameRole::Class,
-            offset: 0
+            offset: 0,
+            ..
         })
     ));
     for input in [

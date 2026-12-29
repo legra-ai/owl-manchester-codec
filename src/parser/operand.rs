@@ -5,7 +5,7 @@ use super::{Kind, Parser, Token, reserved};
 use rdf_winnow::owl::OwlNumberKind;
 
 use crate::prefixes::AbbreviatedIri;
-use crate::{Name, NameRole, ParseError};
+use crate::{Name, NameRole, ParseError, ReportedName};
 
 impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
     pub(crate) fn enumeration(&mut self) -> Result<ClassExpression, ParseError> {
@@ -77,6 +77,37 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
         token: Token<'a>,
         role: NameRole,
     ) -> Result<Iri<String>, ParseError> {
+        self.try_resolve(token, role)?
+            .ok_or_else(|| ParseError::Unresolved {
+                name: Self::reported(token),
+                role,
+                offset: token.offset,
+            })
+    }
+
+    /// The name of `token` for an error. The document reader adds its prefixes.
+    #[cold]
+    pub(crate) fn reported(token: Token<'_>) -> Box<ReportedName> {
+        Box::new(match token.kind {
+            Kind::Full(iri) => ReportedName::Iri(iri.into()),
+            Kind::Prefixed { text, colon } => {
+                let name = AbbreviatedIri::lexed(text, colon);
+                match name.and_then(|name| Some(name.standard()?.iri(name.local()))) {
+                    Some(iri) => ReportedName::Iri(iri),
+                    None => ReportedName::Written(text.to_owned()),
+                }
+            }
+            Kind::Word(text) => ReportedName::Written(text.to_owned()),
+            _ => unreachable!("only a name can be unresolved"),
+        })
+    }
+
+    /// The IRI of a name, or `None` if the resolver has none in this role.
+    pub(crate) fn try_resolve(
+        &mut self,
+        token: Token<'a>,
+        role: NameRole,
+    ) -> Result<Option<Iri<String>>, ParseError> {
         let offset = token.offset;
         match token.kind {
             Kind::Full(iri) => self.resolve_iri(iri, role, offset),
@@ -109,36 +140,46 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
         offset: usize,
     ) -> Result<Iri<String>, ParseError> {
         let iri = Iri::parse(value).expect("built-in IRIs are absolute");
-        self.resolve_iri(iri, role, offset)
+        self.resolve_iri(iri, role, offset)?
+            .ok_or_else(|| ParseError::Unresolved {
+                name: Box::new(ReportedName::Iri(iri.into())),
+                role,
+                offset,
+            })
     }
 
     /// Resolve a full IRI the lexer validated; the resolver must confirm it
     /// unchanged.
-    pub(crate) fn resolve_iri(
+    fn resolve_iri(
         &mut self,
         iri: Iri<&str>,
         role: NameRole,
         offset: usize,
-    ) -> Result<Iri<String>, ParseError> {
+    ) -> Result<Option<Iri<String>>, ParseError> {
         let value = iri.as_str();
         self.check_iri_len(value, offset)?;
         let claimed = self.resolve_name(Name::Full(iri), role, offset)?;
-        if claimed.as_str() != value {
+        if claimed
+            .as_ref()
+            .is_some_and(|claimed| claimed.as_str() != value)
+        {
             return Err(ParseError::ResolutionMismatch { offset });
         }
         Ok(claimed)
     }
 
-    pub(crate) fn resolve_name(
+    fn resolve_name(
         &mut self,
         name: Name<'_>,
         role: NameRole,
         offset: usize,
-    ) -> Result<Iri<String>, ParseError> {
-        let iri = (self.resolve)(name, role).ok_or(ParseError::Unresolved { role, offset })?;
+    ) -> Result<Option<Iri<String>>, ParseError> {
+        let Some(iri) = (self.resolve)(name, role) else {
+            return Ok(None);
+        };
         self.check_iri_len(iri.as_str(), offset)?;
         self.charge(iri.as_str().len(), offset)?;
-        Ok(iri)
+        Ok(Some(iri))
     }
 
     pub(crate) fn check_iri_len(&self, value: &str, offset: usize) -> Result<(), ParseError> {

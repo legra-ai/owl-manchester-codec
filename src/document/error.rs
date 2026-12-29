@@ -3,7 +3,7 @@ use std::{fmt, io};
 use owl_structural_model::DeclarationLookupError;
 
 use super::GrammarDeviation;
-use crate::ParseError;
+use crate::{ParseError, ReportedName};
 
 /// Manchester syntax, support, resource, or source failure.
 ///
@@ -55,10 +55,12 @@ pub enum ReadError {
     },
     /// A key or property-list operand resolved to both object and data roles.
     AmbiguousPropertyRole {
+        property: Box<ReportedName>,
         offset: usize,
     },
     /// A key or property-list operand resolved to neither role.
     UnresolvedPropertyRole {
+        property: Box<ReportedName>,
         offset: usize,
     },
     AnnotationDepthLimit {
@@ -155,8 +157,8 @@ impl ReadError {
             | Self::PrefixLimit { offset, .. }
             | Self::PrefixDeclaration { offset }
             | Self::UnknownPrefix { offset, .. }
-            | Self::AmbiguousPropertyRole { offset }
-            | Self::UnresolvedPropertyRole { offset }
+            | Self::AmbiguousPropertyRole { offset, .. }
+            | Self::UnresolvedPropertyRole { offset, .. }
             | Self::AnnotationDepthLimit { offset, .. }
             | Self::AxiomOperandLimit { offset, .. }
             | Self::CommentLimit { offset, .. }
@@ -200,10 +202,13 @@ impl fmt::Display for ReadError {
                 f.write_str("invalid, duplicate, or conflicting prefix declaration")
             }
             Self::UnknownPrefix { name, .. } => write!(f, "undeclared prefix {name:?}"),
-            Self::AmbiguousPropertyRole { .. } => {
-                f.write_str("both object and data roles confirmed for property")
+            Self::AmbiguousPropertyRole { property, .. } => write!(
+                f,
+                "both object and data roles confirmed for property {property}"
+            ),
+            Self::UnresolvedPropertyRole { property, .. } => {
+                write!(f, "unresolved property role for {property}")
             }
-            Self::UnresolvedPropertyRole { .. } => f.write_str("unresolved property role"),
             Self::AnnotationDepthLimit { limit, .. } => {
                 write!(f, "annotation exceeds {limit} nesting levels")
             }
