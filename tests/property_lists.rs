@@ -127,7 +127,7 @@ async fn refuses_unresolved_mixed_short_or_oversized_property_lists() {
         }),
         (
             "Ontology: EquivalentProperties: <urn:both>, <urn:o1>",
-            |error| matches!(error, ReadError::AmbiguousPropertyRole { offset: 32 }),
+            |error| matches!(error, ReadError::AmbiguousPropertyRole { offset: 32, .. }),
         ),
         (
             "Ontology: EquivalentProperties: <urn:x>, <urn:o1>",

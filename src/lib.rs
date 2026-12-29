@@ -15,6 +15,8 @@ mod parser;
 mod prefixes;
 mod read_ahead;
 mod render;
+mod reported_name;
+mod short_number;
 mod tokens;
 mod writer;
 
@@ -41,4 +43,5 @@ pub use rdf_structural_model::DocumentPosition;
 pub use render::{
     RenderError, RenderLimits, render_class_expression, render_data_range, render_individual_fact,
 };
+pub use reported_name::ReportedName;
 pub use writer::{ManchesterWriter, WriteError};

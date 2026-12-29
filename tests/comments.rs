@@ -121,6 +121,46 @@ DisjointClasses: A, #in the list
     assert_eq!(places(&document.replace('\n', "\r\n")).await, expected);
 }
 
+/// The end of a frame has no mark, so the layout tells what the place does not.
+#[tokio::test]
+async fn a_comment_has_the_white_space_before_it() {
+    let document = "Ontology:
+Class: A
+    SubClassOf: B #beside
+    #of the frame
+
+#of the next one
+Class: B
+
+\t #of its clause
+    DisjointWith: A";
+    let expected = [
+        ("beside", None, false),
+        ("of the frame", Some(4), false),
+        ("of the next one", Some(0), true),
+        ("of its clause", Some(2), true),
+    ];
+    let lines = ["\n", "\r\n", "\r"].map(|end| document.replace('\n', end));
+    let prefixed = lines.map(|text| format!("Prefix: : <urn:e:> {text}"));
+    for (document, pieces) in prefixed.iter().flat_map(|text| [(text, 1), (text, 61)]) {
+        let comments = collect(document, pieces, 512).await;
+        let found: Vec<_> = comments
+            .iter()
+            .map(|(_, comment)| {
+                (
+                    comment.text(),
+                    comment.indent(),
+                    comment.follows_empty_line(),
+                )
+            })
+            .collect();
+        assert_eq!(found, expected, "{document:?}");
+        // The place is the same for both comments between the frames.
+        assert_eq!(comments[1].0, comments[2].0);
+        assert!(matches!(comments[1].0, CommentPlace::Above(_)));
+    }
+}
+
 #[tokio::test]
 async fn comments_change_no_event() {
     let plain = outcome(reader(EVERYTHING.as_bytes(), 61, limits())).await;

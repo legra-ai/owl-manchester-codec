@@ -86,13 +86,14 @@ fn preserves_filler_depth_and_resolver_roles() {
     ));
     assert!(matches!(
         parse_class_expression("Person max 2", options(16), resolve),
-        Err(ParseError::UnresolvedProperty { offset: 0 })
+        Err(ParseError::UnresolvedProperty { offset: 0, .. })
     ));
     assert!(matches!(
         parse_class_expression("hasChild min 3 hasChild", options(16), resolve),
         Err(ParseError::Unresolved {
             role: NameRole::Class,
-            offset: 15
+            offset: 15,
+            ..
         })
     ));
 }

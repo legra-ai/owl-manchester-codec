@@ -187,7 +187,7 @@ async fn has_key_resolves_iris_without_guessing_or_accepting_inverse_data_proper
     assert!(matches!(
         reader.next_event().await,
         Err(ReadFailure {
-            error: ReadError::AmbiguousPropertyRole { offset: 33 },
+            error: ReadError::AmbiguousPropertyRole { offset: 33, .. },
             ..
         })
     ));

@@ -130,11 +130,11 @@ fn requires_one_declared_property_role_and_never_retries_with_other_grammar() {
             matches!(role, NameRole::DataProperty | NameRole::ObjectProperty)
                 .then(|| iri("urn:ambiguous"))
         }),
-        Err(ParseError::AmbiguousProperty { offset: 0 })
+        Err(ParseError::AmbiguousProperty { offset: 0, .. })
     ));
     assert!(matches!(
         parse_class_expression("unknown some C", limits(4), resolve),
-        Err(ParseError::UnresolvedProperty { offset: 0 })
+        Err(ParseError::UnresolvedProperty { offset: 0, .. })
     ));
     for source in [
         "measure Self",

@@ -136,7 +136,7 @@ async fn refuses_malformed_complex_operands_and_exposes_the_exact_source_span() 
     ));
     assert!(matches!(
         reader.next_event().await,
-        Err(ReadFailure { error: ReadError::ClassExpression { offset, error: ParseError::UnresolvedProperty { offset: 1 } }, .. }) if offset == start
+        Err(ReadFailure { error: ReadError::ClassExpression { offset, error: ParseError::UnresolvedProperty { offset: 1, .. } }, .. }) if offset == start
     ));
     assert!(matches!(
         reader.next_event().await,

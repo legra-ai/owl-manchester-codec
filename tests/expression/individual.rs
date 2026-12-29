@@ -82,14 +82,16 @@ fn individual_use_does_not_accept_a_class_only_name() {
         parse_class_expression("hasChild value Doctor", options(16), resolve),
         Err(ParseError::Unresolved {
             role: NameRole::NamedIndividual,
-            offset: 15
+            offset: 15,
+            ..
         })
     ));
     assert!(matches!(
         parse_class_expression("{Doctor}", options(16), resolve),
         Err(ParseError::Unresolved {
             role: NameRole::NamedIndividual,
-            offset: 1
+            offset: 1,
+            ..
         })
     ));
     let actual = parse_class_expression("{ex:Alice}", options(16), |name, role| {

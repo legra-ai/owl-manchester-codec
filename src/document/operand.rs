@@ -119,7 +119,11 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             &mut resolve,
             &mut self.event_budget,
         )
-        .map_err(|error| ReadError::class_operand(operand.offset, error))
+        .map_err(|error| {
+            let error = error
+                .with_full_name(|name| resolve_document_name(&self.prefixes, Name::Short(name)));
+            ReadError::class_operand(operand.offset, error)
+        })
     }
 
     /// The limits of a complex operand, if such operands are read.

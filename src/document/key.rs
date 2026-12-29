@@ -4,7 +4,7 @@ use owl_structural_model::{
 };
 use tokio::io::AsyncRead;
 
-use crate::NameRole;
+use crate::{NameRole, ReportedName};
 
 use super::{
     Deviation, DocumentEvent, FrameSubject, GrammarDeviation, Kind, ManchesterReader, ReadError,
@@ -167,8 +167,14 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 ObjectPropertyExpression::named(iri)
             })),
             (false, true) => Ok(KeyProperty::Data(iri)),
-            (true, true) => Err(ReadError::AmbiguousPropertyRole { offset }),
-            (false, false) => Err(ReadError::UnresolvedPropertyRole { offset }),
+            (true, true) => Err(ReadError::AmbiguousPropertyRole {
+                property: Box::new(ReportedName::Iri(iri)),
+                offset,
+            }),
+            (false, false) => Err(ReadError::UnresolvedPropertyRole {
+                property: Box::new(ReportedName::Iri(iri)),
+                offset,
+            }),
         }
     }
 }

@@ -186,6 +186,14 @@ fn with_imports<R: AsyncRead + Unpin>(
 A property that is declared nowhere is an error with its place either way. A
 reader without a resolver refuses such expressions with a typed error.
 
+The error has the name: `UnresolvedProperty { property, offset }`, with the full
+IRI as `property.iri()`. The text of the error has it too, but of a name with
+more than 160 characters only the first 100 and the last 60:
+
+```text
+unresolved object or data property <http://example.org/weight>
+```
+
 ### Booleans without quotes
 
 The reader and the expression parsers deviate from the W3C grammar in one
@@ -362,7 +370,8 @@ warn before it writes a document without them.
 each one with its `CommentPlace`: at the top of the document, above an event,
 within it, or beside it at the end of its line. Events have numbers, so a
 comment can go along when a program changes the order of the axioms.
-`Comment::is_detached` tells whether an empty line follows. An event is
+`Comment::is_detached` tells whether an empty line follows. `Comment::indent` and
+`Comment::follows_empty_line` tell what is before it. An event is
 returned as soon as the reader has seen its end, so a comment beside it can
 come with the next event.
 
@@ -461,8 +470,8 @@ once should set a lower limit than the default.
 
 The number of events has no limit, and neither has the length of the document:
 limit the source for that. Text in an error, such as an unknown prefix, is at
-most one token. Time is proportional to the length of the document after
-expansion, also when it arrives a byte at a time.
+most one token, or the full IRI of one name. Time is proportional to the length
+of the document after expansion, also when it arrives a byte at a time.
 
 `ReadFailure` is what the reader returns when it fails: the `ReadError`, and the
 byte offset and line of the place it reports, whatever the reads of the source
@@ -539,6 +548,32 @@ Round-trip tests read the pinned W3C Primer and Manchester quick reference
 examples, write them and read them back to the same axiom multiset. A
 coverage document does the same for all 37 OWL 2 axiom kinds. See
 [`tests/w3c/SOURCE.md`](tests/w3c/SOURCE.md).
+
+## Short numbers
+
+The writer puts every number in quotes, with its datatype.
+`ManchesterWriter::with_short_numbers` leaves them out where that is safe:
+
+```text
+Datatype: ex:Percentage
+    EquivalentTo: xsd:integer[>= 0, <= 100]
+Individual: ex:teapot
+    Facts: ex:weight 1.5
+    Facts: ex:code "007"^^xsd:integer
+```
+
+It is safe if the grammar of W3C, this crate and the OWL API all give the same
+literal back, with the same datatype and the same text. The OWL API reads `007` as
+`7`, so that number keeps its quotes. So does a float with an exponent, because it
+gives `1.0E11` another text before Java 19. The documentation of the method has a
+table of the numbers that are short.
+
+The value of a facet is an exception. It is short only if its datatype is also the
+one that is restricted. By the grammar, `xsd:decimal[>= 5]` has the value
+`"5"^^xsd:integer`, but the OWL API reads `"5"^^xsd:decimal`.
+
+A name that looks like a number is never written as one: `<http://example.org/2008>`
+in the default namespace is `:2008`, with or without this option.
 
 ## Long clauses
 
