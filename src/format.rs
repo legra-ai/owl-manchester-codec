@@ -138,10 +138,10 @@ impl<R: AsyncRead + Send + Unpin> EventReader for Events<R> {
 
 impl From<ReadFailure> for FormatError {
     fn from(failure: ReadFailure) -> Self {
-        let error = if failure.error.is_limit() {
-            Self::limit(failure.error)
-        } else {
-            Self::decode(failure.error)
+        let error = match failure.error {
+            ReadError::Io(error) => Self::read_failed(error),
+            error if error.is_limit() => Self::limit(error),
+            error => Self::decode(error),
         };
         error.at(failure.position)
     }
@@ -159,12 +159,7 @@ impl ReadError {
             | Self::CommentLimit { .. }
             | Self::EventLimit { .. }
             | Self::DeclaredPropertiesLimit { .. } => true,
-            Self::DataRange { error, .. } | Self::ClassExpression { error, .. } => matches!(
-                error,
-                ParseError::InputLimit { .. }
-                    | ParseError::IriLimit { .. }
-                    | ParseError::DepthLimit { .. }
-            ),
+            Self::DataRange { error, .. } | Self::ClassExpression { error, .. } => error.is_limit(),
             Self::Io(_)
             | Self::Syntax { .. }
             | Self::Unsupported { .. }
@@ -177,6 +172,26 @@ impl ReadError {
             | Self::UnresolvedPropertyRole { .. }
             | Self::DeclarationLookup { .. }
             | Self::Stopped => false,
+        }
+    }
+}
+
+impl ParseError {
+    /// The same for an operand. No arm for the rest here either.
+    const fn is_limit(&self) -> bool {
+        match self {
+            Self::InputLimit { .. }
+            | Self::IriLimit { .. }
+            | Self::DepthLimit { .. }
+            | Self::ExpandedLimit { .. } => true,
+            Self::InvalidDepth
+            | Self::Syntax { .. }
+            | Self::Unsupported { .. }
+            | Self::Unresolved { .. }
+            | Self::AmbiguousProperty { .. }
+            | Self::UnresolvedProperty { .. }
+            | Self::ResolutionMismatch { .. }
+            | Self::Structure(_) => false,
         }
     }
 }

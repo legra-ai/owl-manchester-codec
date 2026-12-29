@@ -1,6 +1,8 @@
 //! The codec as a format for a program that takes any.
 #![cfg(feature = "format")]
 
+mod unreliable;
+
 use std::{future::poll_fn, num::NonZeroU64, pin::Pin, sync::Arc};
 
 use futures_core::Stream;
@@ -11,6 +13,7 @@ use owl_structural_model::{
     EntityKind, FormatError, FormatErrorKind, FormatInput, NoDeclarations, OntologyFormat,
     OntologyId, OpenedDocument, Passes, ReadOnce,
 };
+use unreliable::Unreliable;
 
 const SYNTAX: DocumentSyntax = DocumentSyntax::Manchester;
 
@@ -175,4 +178,24 @@ async fn a_document_can_be_read_on_another_task() {
         items(opened).await.len()
     });
     assert_eq!(task.await.unwrap(), 5);
+}
+
+/// A connection that breaks is not the fault of the document, in the first pass
+/// or in the second.
+#[tokio::test]
+async fn a_source_that_fails_halfway_is_not_a_broken_document() {
+    let location = shop();
+    let source = |whole| Unreliable {
+        text: SHOP.to_owned(),
+        whole,
+    };
+    let first = FormatInput::new(source(0), &location, SYNTAX);
+    let error = ManchesterFormat.open(first, sales()).await.unwrap_err();
+    assert_eq!(error.kind(), FormatErrorKind::Source, "{error}");
+
+    let second = FormatInput::new(source(1), &location, SYNTAX);
+    let opened = ManchesterFormat.open(second, sales()).await.unwrap();
+    let items = items(opened).await;
+    let error = items.last().unwrap().as_ref().unwrap_err();
+    assert_eq!(error.kind(), FormatErrorKind::Source, "{error}");
 }
