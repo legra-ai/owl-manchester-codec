@@ -1,6 +1,6 @@
 use iri_rfc3987::Iri;
 use owl_structural_model::{OwlDatatype, OwlLiteral};
-use rdf_structural_model::LanguageTag;
+use rdf_structural_model::{LanguageTag, RDF_PLAIN_LITERAL};
 use rdf_winnow::owl::OwlNumberKind;
 
 use crate::{Kind, Name, NameRole, ParseError, Parser};
@@ -36,6 +36,9 @@ impl<F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'_, F> {
                 self.cursor = suffix.next;
                 let token = self.take();
                 let datatype = self.datatype(token)?;
+                if datatype.as_str() == RDF_PLAIN_LITERAL {
+                    return Ok(OwlLiteral::from_plain_literal(lexical));
+                }
                 OwlLiteral::typed(lexical.to_owned(), datatype).map_err(|_| ParseError::Syntax {
                     expected: "datatype without language or direction facets",
                     offset: token.offset,

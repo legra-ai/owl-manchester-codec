@@ -253,6 +253,29 @@ a name, `Rule:x` is a name as always; the prefix alone, `Rule:`, is an error tha
 says so, because it can mean both. No W3C document is lost by that: an
 abbreviated IRI there is a `PNAME_LN` of SPARQL, with something after the colon.
 
+### `rdf:PlainLiteral`
+
+Other tools write a literal also with the datatype `rdf:PlainLiteral`, and then its language is in
+the text. The reader gives the literal that it stands for, so that `"tea"@en` is one literal,
+however it was written:
+
+| Written | Literal |
+| --- | --- |
+| `"tea@en"^^rdf:PlainLiteral` | `"tea"@en` |
+| `"tea@"^^rdf:PlainLiteral` | `"tea"` |
+| `"tea"^^rdf:PlainLiteral` | `"tea"` |
+| `"jane.doe@example.com"^^rdf:PlainLiteral` | `"jane.doe@example.com"` |
+
+The writer never writes this datatype for a literal. The datatype itself, such as the range of a
+property, stays. By its
+[specification](https://www.w3.org/TR/rdf-plain-literal/#Definition_of_the_rdf:PlainLiteral_Datatype)
+each text has an `@`, and a language tag or nothing after the last one. So the last two rows are
+not valid. The reader accepts them because programs write them.
+
+`"jane@home"^^rdf:PlainLiteral` is `"jane"@home`, because `home` is a well-formed language tag.
+The OWL API also splits the address, into `jane.doe` in the language `example.com`. This reader does
+not, on purpose: that is no language tag.
+
 ### Memory
 
 `ManchesterReader::with_memory_budget` sets how many bytes the reader's input
