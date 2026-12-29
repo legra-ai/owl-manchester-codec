@@ -5,6 +5,8 @@ mod class_expression;
 mod data_range;
 mod document;
 mod event_budget;
+#[cfg(feature = "format")]
+mod format;
 mod limits;
 mod literal;
 mod name;
@@ -24,6 +26,8 @@ pub use document::{
     Deviation, DocumentEvent, DocumentLimits, GrammarDeviation, ManchesterReader, ReadError,
     ReadFailure, ReaderBuffers,
 };
+#[cfg(feature = "format")]
+pub use format::ManchesterFormat;
 pub use limits::Limits;
 pub use memory_budget::reader::{MemoryBudget, MemoryBudgetError};
 pub use name::{Name, NameRole};

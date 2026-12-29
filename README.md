@@ -389,6 +389,26 @@ takes the comments after `End` as those above it.
 line is already, so a program can ask for one before every group.
 There always is one before a frame.
 
+## As a format for any program
+
+A loader or a validator that takes any `OntologyFormat` of `owl-structural-model`
+needs no codec of its own. With the feature `format`, `ManchesterFormat` is that format for
+Manchester Syntax:
+
+```toml
+owl-manchester-codec = { version = "0.0", features = ["format"] }
+```
+
+It gives the header first and then the annotations and axioms as a stream with
+back-pressure. An error has its line, and the error of this crate as its cause; a
+document that is too large for the limits is an error of the kind `Limit`.
+
+The syntax does not say whether `p some x` is about an object property or a data
+property, so the document is read twice. The declarations of the imports, which
+the program gives to `open`, tell the kinds of the properties that the document
+does not declare. The [forms that the OWL API writes](#forms-that-the-owl-api-writes)
+are read too.
+
 ## Untrusted input
 
 The reader can be handed a document from an unknown sender, and the parse
