@@ -62,6 +62,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             class_expressions: None,
             outside: None,
             on_deviation: None,
+            on_facet_number: None,
             blank_scope: None,
             annotation_depth: Limits::ANNOTATION_DEPTH,
             axiom_operand_limit: NonZeroUsize::new(Self::DEFAULT_AXIOM_OPERAND_LIMIT).unwrap(),

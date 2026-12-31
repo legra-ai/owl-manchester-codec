@@ -323,6 +323,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
                 });
                 ReadError::data_range(operand.offset, error)
             })?;
+            self.report_facet_numbers(&operand);
             return Ok((annotations, range, operand.offset, operand.boundary));
         }
 

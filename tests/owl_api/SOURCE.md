@@ -37,3 +37,22 @@ jars of `net.sourceforge.owlapi:owlapi-distribution` and all it needs in a folde
 javac -cp 'jars/*' Opens.java
 java -cp '.:jars/*' Opens opens.txt
 ```
+
+# Which numbers the OWL API reads in facets
+
+`facets.txt` has restrictions such as `xsd:double[>= 5]`, each with the value that
+the versions 4.5.29, 5.1.20 and 5.5.1 read. They agree on every line,
+except that 4.5.29 has another name for the datatype of a text without a language,
+in the lines about `rdf:PlainLiteral`. The first 69
+lines are the spellings `5`, `5.0`, `5.0f`, `3000000000`, `-5` and `05`, and quoted
+numbers, in six datatypes. The others are more spellings, the other numeric
+datatypes, `xsd:dateTime`, and the datatypes with the facets `length`,
+`minLength` and `maxLength`.
+
+`Facets.java` found the values, on Java 17. It reads each restriction as the
+definition of a datatype and prints the value of the facet:
+
+```text
+javac -cp 'jars/*' Facets.java
+java -cp '.:jars/*' Facets facets.txt
+```

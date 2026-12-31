@@ -22,6 +22,8 @@ mod deviation;
 pub use deviation::{Deviation, GrammarDeviation};
 mod error;
 pub use error::ReadError;
+mod facet_number;
+pub use facet_number::FacetNumber;
 mod failure;
 pub use failure::ReadFailure;
 mod event;
@@ -99,6 +101,8 @@ pub struct ManchesterReader<R> {
     outside: Option<Box<OutsideProperties>>,
     /// Set to read the forms of the OWL API too.
     on_deviation: Option<Box<deviation::OnDeviation>>,
+    /// Set to report the numbers in facets.
+    on_facet_number: Option<Box<facet_number::OnFacetNumber>>,
     blank_scope: Option<Iri<String>>,
     axiom_operand_limit: NonZeroUsize,
     annotation_depth: usize,

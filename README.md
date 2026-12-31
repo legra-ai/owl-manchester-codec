@@ -683,6 +683,30 @@ The value of a facet is an exception. It is short only if its datatype is also t
 one that is restricted. By the grammar, `xsd:decimal[>= 5]` has the value
 `"5"^^xsd:integer`, but the OWL API reads `"5"^^xsd:decimal`.
 
+`ManchesterWriter::with_short_numbers_in_facets` is an option of its own, for facets
+alone. It writes that integer without quotes:
+
+| The facet has | With this option | The OWL API reads that as | Without it | The OWL API reads that as |
+| --- | --- | --- | --- | --- |
+| `"5"^^xsd:integer` | `xsd:double[>= 5]` | `"5.0"^^xsd:double` | `xsd:double[>= "5"^^xsd:integer]` | `"5"^^xsd:integer` |
+| `"5.0"^^xsd:decimal` | `xsd:double[>= 5.0]` | `"5.0"^^xsd:double` | `xsd:double[>= "5.0"^^xsd:decimal]` | `"5.0"^^xsd:decimal` |
+
+No number is both an integer and an `xsd:double`, so for the OWL API the two forms
+in a row mean different things. By the grammar they are the same. An integer is
+short in `xsd:decimal`, `xsd:double`, `xsd:float`, `xsd:integer` and the datatypes
+derived from it, and a decimal such as `5.0` in the first three.
+
+The lengths of a text are such numbers too. The OWL API reads `xsd:string[length 5]`
+as `"5"^^xsd:string`, and with quotes as `"5"^^xsd:integer`. So with this option the
+integer after `length`, `minLength` and `maxLength` has no quotes.
+
+Use it to write a Manchester document again that has `5` there. If the document has
+`"5"^^xsd:integer`, the option changes what the OWL API reads.
+`ManchesterReader::with_facet_numbers` reports for each such number whether it has
+quotes, and where it is.
+[`tests/owl_api/facets.txt`](tests/owl_api/facets.txt) has 218 restrictions with
+the value that the OWL API reads.
+
 A name that looks like a number is never written as one: `<http://example.org/2008>`
 in the default namespace is `:2008`, with or without this option.
 
