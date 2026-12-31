@@ -166,14 +166,10 @@ impl<'a, F: FnMut(Name<'_>, NameRole) -> Option<Iri<String>>> Parser<'a, F> {
                 });
             }
         };
-        let facet = FACETS
-            .iter()
-            .find(|(name, _)| *name == spelling)
-            .ok_or(ParseError::Syntax {
-                expected: "datatype facet",
-                offset,
-            })?
-            .1;
+        let facet = facet_of(spelling).ok_or(ParseError::Syntax {
+            expected: "datatype facet",
+            offset,
+        })?;
         self.check_iri_len(facet.as_str(), offset)?;
         Ok(Iri::parse(facet.as_str())
             .expect("built-in facet IRI is valid")
@@ -217,6 +213,12 @@ const FACETS: [(&str, ConstrainingFacet); 9] = [
     (">=", ConstrainingFacet::MinInclusive),
     (">", ConstrainingFacet::MinExclusive),
 ];
+
+pub(crate) fn facet_of(spelling: &str) -> Option<ConstrainingFacet> {
+    FACETS
+        .iter()
+        .find_map(|(name, facet)| (*name == spelling).then_some(*facet))
+}
 
 pub(crate) fn facet_spelling(iri: &Iri<String>) -> Option<&'static str> {
     FACETS

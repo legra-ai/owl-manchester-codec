@@ -1,6 +1,6 @@
 //! [`ShortNumber`]: a number that needs no quotes.
 
-use owl_structural_model::{OwlDatatype, OwlLiteral};
+use owl_structural_model::{ConstrainingFacet, OwlDatatype, OwlLiteral};
 use rdf_structural_model::LiteralFacets;
 
 /// A number whose text without quotes is the same literal, with the same datatype
@@ -20,13 +20,91 @@ impl<'a> ShortNumber<'a> {
     /// The decimal digits that every `xsd:float` keeps.
     const FLOAT_DIGITS: usize = 6;
 
+    /// The datatypes with numbers such as `5.0`.
+    const FRACTIONS: [OwlDatatype; 3] = [
+        OwlDatatype::Decimal,
+        OwlDatatype::Double,
+        OwlDatatype::Float,
+    ];
+
+    /// The datatypes with whole numbers only.
+    const INTEGERS: [OwlDatatype; 13] = [
+        OwlDatatype::Integer,
+        OwlDatatype::NonNegativeInteger,
+        OwlDatatype::NonPositiveInteger,
+        OwlDatatype::PositiveInteger,
+        OwlDatatype::NegativeInteger,
+        OwlDatatype::Long,
+        OwlDatatype::Int,
+        OwlDatatype::Short,
+        OwlDatatype::Byte,
+        OwlDatatype::UnsignedLong,
+        OwlDatatype::UnsignedInt,
+        OwlDatatype::UnsignedShort,
+        OwlDatatype::UnsignedByte,
+    ];
+
+    /// The facets whose value is a length.
+    const LENGTHS: [ConstrainingFacet; 3] = [
+        ConstrainingFacet::Length,
+        ConstrainingFacet::MinLength,
+        ConstrainingFacet::MaxLength,
+    ];
+
+    /// The datatypes that have those facets.
+    const WITH_LENGTH: [OwlDatatype; 11] = [
+        OwlDatatype::String,
+        OwlDatatype::NormalizedString,
+        OwlDatatype::Token,
+        OwlDatatype::Language,
+        OwlDatatype::Name,
+        OwlDatatype::NcName,
+        OwlDatatype::Nmtoken,
+        OwlDatatype::PlainLiteral,
+        OwlDatatype::AnyUri,
+        OwlDatatype::HexBinary,
+        OwlDatatype::Base64Binary,
+    ];
+
     pub(crate) fn of(literal: &'a OwlLiteral) -> Option<Self> {
         let metadata = literal.metadata();
         if !matches!(metadata.facets(), LiteralFacets::None) {
             return None;
         }
-        let lexical = literal.lexical();
-        let datatype = metadata.datatype().as_str();
+        Self::typed(literal.lexical(), metadata.datatype().as_str())
+    }
+
+    /// The number `lexical` of `datatype` as the value of `facet` of
+    /// `restricted`, if the OWL API reads its text without quotes as this
+    /// number. It gives the number the datatype `restricted`.
+    /// `ManchesterWriter::with_short_numbers_in_facets` has the rules.
+    pub(crate) fn in_facet(
+        lexical: &'a str,
+        datatype: &str,
+        facet: &str,
+        restricted: &str,
+    ) -> Option<Self> {
+        let is = |iri: &str, any: &[OwlDatatype]| any.iter().any(|one| one.as_str() == iri);
+        let is_short = if is(datatype, &[OwlDatatype::Integer]) {
+            Self::is_digits(lexical.strip_prefix(['+', '-']).unwrap_or(lexical))
+                && (is(restricted, &Self::FRACTIONS)
+                    || is(restricted, &Self::INTEGERS)
+                    || is(restricted, &Self::WITH_LENGTH)
+                        && Self::LENGTHS.iter().any(|length| length.as_str() == facet))
+        } else if is(datatype, &[OwlDatatype::Decimal]) {
+            Self::is_decimal(lexical) && is(restricted, &Self::FRACTIONS)
+        } else if datatype == restricted {
+            return Self::typed(lexical, datatype);
+        } else {
+            false
+        };
+        is_short.then_some(Self {
+            lexical,
+            suffix: "",
+        })
+    }
+
+    fn typed(lexical: &'a str, datatype: &str) -> Option<Self> {
         let (is_short, suffix) = if datatype == OwlDatatype::Integer.as_str() {
             (Self::is_integer(lexical), "")
         } else if datatype == OwlDatatype::Decimal.as_str() {

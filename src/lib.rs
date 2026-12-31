@@ -26,8 +26,8 @@ pub use class_expression::{parse_class_expression, parse_class_expression_with_s
 pub use data_range::parse_data_range;
 pub(crate) use data_range::parse_data_range_tokens;
 pub use document::{
-    Deviation, DocumentEvent, DocumentLimits, GrammarDeviation, ManchesterReader, ReadError,
-    ReadFailure, ReaderBuffers,
+    Deviation, DocumentEvent, DocumentLimits, FacetNumber, GrammarDeviation, ManchesterReader,
+    ReadError, ReadFailure, ReaderBuffers,
 };
 #[cfg(feature = "format")]
 pub use format::ManchesterFormat;

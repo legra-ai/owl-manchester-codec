@@ -123,10 +123,45 @@ impl<W: AsyncWrite + Unpin> ManchesterWriter<W> {
     /// also the one that is restricted, as in `xsd:decimal[>= 1.5]`. By the
     /// grammar, `xsd:decimal[>= 5]` has the value `"5"^^xsd:integer`, but the OWL
     /// API gives it the datatype before the bracket and reads
-    /// `"5"^^xsd:decimal`. So that integer keeps its quotes.
+    /// `"5"^^xsd:decimal`. So that integer keeps its quotes, unless
+    /// [`Self::with_short_numbers_in_facets`] is on too.
     #[must_use]
     pub const fn with_short_numbers(mut self) -> Self {
         self.events.set_short_numbers();
+        self
+    }
+
+    /// Write `xsd:double[>= 5]` for a facet with the value `"5"^^xsd:integer`.
+    ///
+    /// By the W3C grammar and for this crate that is the same literal. The OWL
+    /// API takes a number without quotes in a facet for one of the restricted
+    /// datatype, here `"5.0"^^xsd:double`. With quotes it reads an integer, which
+    /// is not in the value space of `xsd:double`. So this option keeps what the
+    /// OWL API reads from a document that has `5` there, and changes it for one
+    /// that has `"5"^^xsd:integer`. The reader tells which of them a document
+    /// has: [`with_facet_numbers`].
+    ///
+    /// These numbers in a facet have no quotes:
+    ///
+    /// | Datatype of the number | Restricted datatype |
+    /// | --- | --- |
+    /// | `xsd:integer`, such as `5`, `+5`, `05`, `3000000000` | `xsd:decimal`, `xsd:double`, `xsd:float`, `xsd:integer` and the datatypes derived from it, such as `xsd:long` |
+    /// | `xsd:integer`, after `length`, `minLength` or `maxLength` | `xsd:string` and the datatypes derived from it, `rdf:PlainLiteral`, `xsd:anyURI`, `xsd:hexBinary`, `xsd:base64Binary` |
+    /// | `xsd:decimal`, such as `5.0` | `xsd:decimal`, `xsd:double`, `xsd:float` |
+    /// | `xsd:float`, such as `5.0f` | `xsd:float`, for the texts that [`Self::with_short_numbers`] has in its table |
+    ///
+    /// Every other value keeps its quotes, such as `5.0` in `xsd:integer`: the OWL
+    /// API would read `"5.0"^^xsd:integer`, which is no integer.
+    ///
+    /// This option is for facets alone, and works with and without
+    /// [`Self::with_short_numbers`], which is for all numbers and never changes
+    /// what the OWL API reads. The OWL API 4.5.29, 5.1.20 and 5.5.1 read the same.
+    /// `tests/owl_api/SOURCE.md` tells how this was tried.
+    ///
+    /// [`with_facet_numbers`]: crate::ManchesterReader::with_facet_numbers
+    #[must_use]
+    pub const fn with_short_numbers_in_facets(mut self) -> Self {
+        self.events.set_facet_numbers();
         self
     }
 

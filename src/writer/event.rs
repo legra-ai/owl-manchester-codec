@@ -60,6 +60,9 @@ pub(super) struct EventWriter {
     layout: Option<Layout>,
     /// Whether numbers go without quotes where that is safe.
     short_numbers: bool,
+    /// The same for facets, where the OWL API gives the number the restricted
+    /// datatype.
+    facet_numbers: bool,
     forms: WriterForms,
 }
 
@@ -76,6 +79,7 @@ impl EventWriter {
             space: Space::Empty,
             layout: None,
             short_numbers: false,
+            facet_numbers: false,
             forms: WriterForms::default(),
         })
     }
@@ -94,6 +98,10 @@ impl EventWriter {
 
     pub(super) const fn set_short_numbers(&mut self) {
         self.short_numbers = true;
+    }
+
+    pub(super) const fn set_facet_numbers(&mut self) {
+        self.facet_numbers = true;
     }
 
     pub(super) const fn forms(&mut self) -> &mut WriterForms {
@@ -147,6 +155,7 @@ impl EventWriter {
             .with_annotation_depth(self.annotation_depth)
             .with_prefixes(&mut self.prefixes)
             .with_short_numbers(self.short_numbers)
+            .with_facet_numbers(self.facet_numbers)
             .with_layout(self.layout.as_mut());
         let (stage, open) = match (event, self.stage) {
             (DocumentEvent::Ontology(identity), Stage::Prefixes) => {

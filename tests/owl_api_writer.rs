@@ -359,7 +359,7 @@ async fn axioms_about_an_inverse_property_stay_an_error() {
 }
 
 /// A form that is too long for the limit writes nothing, and the next axiom
-/// starts its own frame.
+/// continues the frame that was open before.
 #[tokio::test]
 async fn a_refused_form_leaves_nothing() {
     let long = |length: usize| {

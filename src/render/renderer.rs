@@ -1,5 +1,7 @@
 use iri_rfc3987::Iri;
-use owl_structural_model::{Individual, ObjectPropertyExpression, OwlDatatype, OwlLiteral};
+use owl_structural_model::{
+    FacetRestriction, Individual, ObjectPropertyExpression, OwlDatatype, OwlLiteral,
+};
 use rdf_structural_model::{LiteralFacets, RDF_PLAIN_LITERAL};
 
 use super::{Group, Layout, RenderError, RenderLimits};
@@ -34,6 +36,7 @@ pub(crate) struct Renderer<'a> {
     layout: Option<&'a mut Layout>,
     /// Whether numbers go without quotes where that is safe.
     short_numbers: bool,
+    facet_numbers: bool,
     /// Whether `true` and `false` go without quotes.
     bare_booleans: bool,
 }
@@ -54,6 +57,7 @@ impl<'a> Renderer<'a> {
             annotation_depth: Limits::ANNOTATION_DEPTH,
             layout: None,
             short_numbers: false,
+            facet_numbers: false,
             bare_booleans: false,
         })
     }
@@ -86,6 +90,13 @@ impl<'a> Renderer<'a> {
     #[must_use]
     pub(crate) const fn with_short_numbers(mut self, short: bool) -> Self {
         self.short_numbers = short;
+        self
+    }
+
+    /// Write numbers in facets without quotes if the OWL API reads the number.
+    #[must_use]
+    pub(crate) const fn with_facet_numbers(mut self, short: bool) -> Self {
+        self.facet_numbers = short;
         self
     }
 
@@ -151,23 +162,41 @@ impl<'a> Renderer<'a> {
         if self.short_numbers
             && let Some(number) = ShortNumber::of(value)
         {
-            self.check_iri(value.metadata().datatype())?;
-            return number
-                .parts()
-                .into_iter()
-                .try_for_each(|part| self.push(part));
+            return self.number(number, value);
         }
         self.quoted_literal(value)
+    }
+
+    /// `value` as `number`, without quotes.
+    fn number(&mut self, number: ShortNumber<'_>, value: &OwlLiteral) -> Result<(), RenderError> {
+        self.check_iri(value.metadata().datatype())?;
+        number
+            .parts()
+            .into_iter()
+            .try_for_each(|part| self.push(part))
     }
 
     /// The value of a facet of `datatype`. The OWL API gives a number without
     /// quotes this datatype, whatever its form.
     pub(super) fn facet_value(
         &mut self,
-        value: &OwlLiteral,
+        restriction: &FacetRestriction,
         datatype: &Iri<String>,
     ) -> Result<(), RenderError> {
-        if value.metadata().datatype() == datatype {
+        let value = restriction.value();
+        let own = value.metadata().datatype();
+        if self.facet_numbers
+            && matches!(value.metadata().facets(), LiteralFacets::None)
+            && let Some(number) = ShortNumber::in_facet(
+                value.lexical(),
+                own.as_str(),
+                restriction.facet().as_str(),
+                datatype.as_str(),
+            )
+        {
+            return self.number(number, value);
+        }
+        if own == datatype {
             self.literal(value)
         } else {
             self.quoted_literal(value)

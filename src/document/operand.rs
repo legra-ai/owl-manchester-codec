@@ -111,7 +111,7 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             }
             Some(iri)
         };
-        parse_class_tokens(
+        let class = parse_class_tokens(
             &self.lexer.operand,
             operand.span,
             limits,
@@ -123,7 +123,9 @@ impl<R: AsyncRead + Unpin> ManchesterReader<R> {
             let error = error
                 .with_full_name(|name| resolve_document_name(&self.prefixes, Name::Short(name)));
             ReadError::class_operand(operand.offset, error)
-        })
+        })?;
+        self.report_facet_numbers(operand);
+        Ok(class)
     }
 
     /// The limits of a complex operand, if such operands are read.
