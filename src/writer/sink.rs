@@ -1,7 +1,7 @@
 use std::num::NonZeroUsize;
 
 use iri_rfc3987::Iri;
-use owl_structural_model::{Comment, EventComments};
+use owl_structural_model::{Axiom, Comment, EventComments};
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use super::{WriteError, event::EventWriter};
@@ -128,6 +128,73 @@ impl<W: AsyncWrite + Unpin> ManchesterWriter<W> {
     pub const fn with_short_numbers(mut self) -> Self {
         self.events.set_short_numbers();
         self
+    }
+
+    /// Write two forms that the OWL API has and the W3C grammar does not.
+    /// Without this, each of these axioms is [`WriteError::Unsupported`].
+    ///
+    /// A `SubClassOf` or `HasKey` about a class expression gets a frame, which
+    /// declares nothing:
+    ///
+    /// ```text
+    /// Class: ex:hasPart some ex:Lid
+    ///     SubClassOf: ex:Pot
+    /// ```
+    ///
+    /// The annotations of a declaration stand before the name:
+    ///
+    /// ```text
+    /// Class: Annotations: rdfs:comment "new" ex:Pot
+    /// ```
+    ///
+    /// The boolean values `true` and `false` have no quotes there. What the
+    /// grammar has a form for is written in that form, such as
+    /// `EquivalentClasses:` with a class expression. Axioms about an inverse
+    /// property stay an error.
+    ///
+    /// The reader needs [`with_owl_api_forms`] for such a document. The OWL API
+    /// 4.5.29 and 5.5.1 open both forms, with two exceptions that
+    /// [`Self::opens_in_owl_api`] finds. 5.1.20 opens neither. This was tried;
+    /// `tests/owl_api/SOURCE.md` tells how.
+    ///
+    /// [`with_owl_api_forms`]: crate::ManchesterReader::with_owl_api_forms
+    #[must_use]
+    pub const fn with_owl_api_forms(mut self) -> Self {
+        self.events.forms().owl_api = true;
+        self
+    }
+
+    /// Write commas between the properties of a key: `HasKey: ex:p, ex:q`.
+    /// Without this there are spaces, as in the W3C grammar.
+    ///
+    /// No version of the OWL API that was tried (4.5.29, 5.1.20 and 5.5.1) reads
+    /// the W3C form of a key with more than one property. All three read commas.
+    /// The reader needs [`with_owl_api_forms`] for them.
+    ///
+    /// [`with_owl_api_forms`]: crate::ManchesterReader::with_owl_api_forms
+    #[must_use]
+    pub const fn with_commas_in_keys(mut self) -> Self {
+        self.events.forms().key_commas = true;
+        self
+    }
+
+    /// Whether the OWL API 4.5.29 and 5.5.1 open the form in which this writer,
+    /// with its options, writes `axiom`. They do not open:
+    ///
+    /// - an annotated declaration with a value that has a language, or a
+    ///   datatype behind quotes: `Class: Annotations: rdfs:label "Pot"@en ex:Pot`.
+    ///   They do open it if the document also has a frame for the same entity
+    ///   without such annotations;
+    /// - a frame about an expression that starts with `((`, `({` or `(inverse`,
+    ///   such as `({ex:Lid} or ex:Pot) and ex:Red`. Another order of the operands
+    ///   can help;
+    /// - a key with more than one property, without [`Self::with_commas_in_keys`].
+    ///
+    /// This looks at the axiom alone. The OWL API can also refuse a document for
+    /// another reason, such as a name without a frame. The answer says nothing
+    /// about an axiom that this writer refuses.
+    pub fn opens_in_owl_api(&self, axiom: &Axiom) -> bool {
+        self.events.opens_in_owl_api(axiom)
     }
 
     /// Write one event.

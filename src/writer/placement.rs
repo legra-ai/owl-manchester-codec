@@ -1,9 +1,10 @@
 use owl_structural_model::{
-    AnnotationSubject, Axiom, ClassExpression, Entity, EntityKind, Individual,
+    AnnotationSubject, Axiom, AxiomAnnotations, ClassExpression, Entity, EntityKind, Individual,
     ObjectPropertyExpression, SubObjectPropertyExpression,
 };
 
 use super::{
+    WriterForms,
     clause::{Clause, FactTarget},
     miscellaneous::Miscellaneous,
     refusal::{About, Refusal},
@@ -13,10 +14,18 @@ use super::{
 /// Where one axiom goes in a Manchester document.
 pub(super) enum Placement<'a> {
     /// A frame header, which the reader maps back to this declaration.
-    Declaration(&'a Entity),
+    Declaration {
+        entity: &'a Entity,
+        annotations: &'a AxiomAnnotations,
+    },
     /// One clause of the frame for `subject`.
     Clause {
         subject: FrameSubject,
+        clause: Clause<'a>,
+    },
+    /// One clause of a frame about a class expression, a form of the OWL API.
+    ExpressionClause {
+        class: &'a ClassExpression,
         clause: Clause<'a>,
     },
     /// A standalone axiom.
@@ -29,23 +38,31 @@ impl<'a> Placement<'a> {
     /// Binary equivalence, disjointness and individual relations become a
     /// clause of the open frame when one operand is its subject, and
     /// miscellaneous axioms otherwise.
-    pub(super) fn of(axiom: &'a Axiom, open: Option<&FrameSubject>) -> Result<Self, Refusal<'a>> {
+    pub(super) fn of(
+        axiom: &'a Axiom,
+        open: Option<&FrameSubject>,
+        forms: WriterForms,
+    ) -> Result<Self, Refusal<'a>> {
         use Axiom::*;
         Ok(match axiom {
             Declaration {
                 entity,
                 annotations,
             } => {
-                if !annotations.is_empty() {
+                if !annotations.is_empty() && !forms.owl_api {
                     return Refusal::no_form("an annotated declaration", About::Entity(entity));
                 }
-                Self::Declaration(entity)
+                Self::Declaration {
+                    entity,
+                    annotations,
+                }
             }
             SubClassOf {
                 sub_class,
                 super_class,
                 ..
             } => Self::class(
+                forms,
                 sub_class,
                 Clause::SubClassOf(super_class),
                 "a general class axiom",
@@ -69,8 +86,12 @@ impl<'a> Placement<'a> {
             HasKey {
                 class, properties, ..
             } => Self::class(
+                forms,
                 class,
-                Clause::HasKey(properties),
+                Clause::HasKey {
+                    properties,
+                    separator: forms.key_separator(),
+                },
                 "a key on a class expression",
             )?,
             SubObjectPropertyOf {
@@ -288,12 +309,14 @@ impl<'a> Placement<'a> {
     }
 
     fn class(
+        forms: WriterForms,
         class: &'a ClassExpression,
         clause: Clause<'a>,
         construct: &'static str,
     ) -> Result<Self, Refusal<'a>> {
         match FrameSubject::class(class) {
             Some(subject) => Ok(Self::clause(subject, clause)),
+            None if forms.owl_api => Ok(Self::ExpressionClause { class, clause }),
             None => Refusal::no_form(construct, About::Class(class)),
         }
     }

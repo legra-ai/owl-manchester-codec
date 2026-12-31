@@ -19,6 +19,19 @@ pub(crate) enum Group {
     Hanging,
     /// An annotation behind its own annotations.
     Flat,
+    /// Behind the keyword of a frame: one step further in than its clauses.
+    Header,
+}
+
+impl Group {
+    /// How far the parts are from the line that the group starts on.
+    const fn steps(self) -> usize {
+        match self {
+            Self::Flat => 0,
+            Self::Bracket | Self::Body | Self::Hanging => 1,
+            Self::Header => 2,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -237,10 +250,10 @@ impl Layout {
                         is_open,
                         is_whole: true,
                         line,
-                        below: line + usize::from(group != Group::Flat),
+                        below: line + group.steps(),
                     };
                     if is_open {
-                        if matches!(group, Group::Bracket | Group::Body) {
+                        if matches!(group, Group::Bracket | Group::Body | Group::Header) {
                             opened.push(&text[from..at])?;
                             opened.start_line(written.below)?;
                             (from, line_start) = (at, at);

@@ -1,0 +1,298 @@
+Texts in the two forms of the OWL API, and what each version makes of them.
+
+Each text follows a line that starts with "=": whether this crate writes it so,
+and the versions of the OWL API that read the axioms below it, and no others.
+SOURCE.md tells how the versions were found.
+
+# Frames about a class expression.
+
+= written: 4.5.29, 5.5.1
+Class: ex:p some ex:A
+    SubClassOf: ex:C
+- SubClassOf(ObjectSomeValuesFrom(ex:p ex:A) ex:C)
+
+= written: 4.5.29, 5.5.1
+Class: ex:p some ex:A
+    SubClassOf: ex:C
+    SubClassOf: Annotations: rdfs:comment "why" ex:B
+    HasKey: ex:p, ex:d
+- SubClassOf(ObjectSomeValuesFrom(ex:p ex:A) ex:C) SubClassOf(Annotation(rdfs:comment "why") ObjectSomeValuesFrom(ex:p ex:A) ex:B) HasKey(ObjectSomeValuesFrom(ex:p ex:A) (ex:p) (ex:d))
+
+= written: 4.5.29, 5.5.1
+Class: ex:A and ex:B
+    SubClassOf: ex:C
+- SubClassOf(ObjectIntersectionOf(ex:A ex:B) ex:C)
+
+= written: 4.5.29, 5.5.1
+Class: ex:A or ex:B
+    SubClassOf: ex:C
+- SubClassOf(ObjectUnionOf(ex:A ex:B) ex:C)
+
+= written: 4.5.29, 5.5.1
+Class: not ex:A
+    SubClassOf: ex:C
+- SubClassOf(ObjectComplementOf(ex:A) ex:C)
+
+= written: 4.5.29, 5.5.1
+Class: not (ex:p some ex:A)
+    SubClassOf: ex:C
+- SubClassOf(ObjectComplementOf(ObjectSomeValuesFrom(ex:p ex:A)) ex:C)
+
+= written: 4.5.29, 5.5.1
+Class: ex:p Self
+    SubClassOf: ex:C
+- SubClassOf(ObjectHasSelf(ex:p) ex:C)
+
+= written: 4.5.29, 5.5.1
+Class: ex:p value ex:i
+    SubClassOf: ex:C
+- SubClassOf(ObjectHasValue(ex:p ex:i) ex:C)
+
+= written: 4.5.29, 5.5.1
+Class: ex:p exactly 2 ex:A
+    SubClassOf: ex:C
+- SubClassOf(ObjectExactCardinality(2 ex:p ex:A) ex:C)
+
+= written: 4.5.29, 5.5.1
+Class: ex:d value "x"@en
+    SubClassOf: ex:C
+- SubClassOf(DataHasValue(ex:d "x"@en) ex:C)
+
+= written: 4.5.29, 5.5.1
+Class: ex:d some xsd:integer[>= 5]
+    SubClassOf: ex:C
+- SubClassOf(DataSomeValuesFrom(ex:d DatatypeRestriction(xsd:integer xsd:minInclusive "5"^^xsd:integer)) ex:C)
+
+= written: 4.5.29, 5.5.1
+Class: {ex:i}
+    SubClassOf: ex:C
+- SubClassOf(ObjectOneOf(ex:i) ex:C)
+
+= written: 4.5.29, 5.5.1
+Class: (ex:d some xsd:integer) and ex:A
+    SubClassOf: ex:C
+- SubClassOf(ObjectIntersectionOf(DataSomeValuesFrom(ex:d xsd:integer) ex:A) ex:C)
+
+= written: 4.5.29, 5.5.1
+Class: (ex:A or ex:B) and ex:C
+    SubClassOf: ex:C
+- SubClassOf(ObjectIntersectionOf(ObjectUnionOf(ex:A ex:B) ex:C) ex:C)
+
+= written: 4.5.29, 5.5.1
+Class: inverse ex:p some ex:A
+    SubClassOf: ex:C
+- SubClassOf(ObjectSomeValuesFrom(ObjectInverseOf(ex:p) ex:A) ex:C)
+
+= written: 4.5.29, 5.5.1
+Class: inverse ex:p some ex:A and ex:B
+    SubClassOf: ex:C
+- SubClassOf(ObjectIntersectionOf(ObjectSomeValuesFrom(ObjectInverseOf(ex:p) ex:A) ex:B) ex:C)
+
+# The same axioms with brackets that are not needed.
+
+= other: 4.5.29, 5.5.1
+Class: (ex:p some ex:A)
+    SubClassOf: ex:C
+- SubClassOf(ObjectSomeValuesFrom(ex:p ex:A) ex:C)
+
+= other: none
+Class: ({ex:i})
+    SubClassOf: ex:C
+- SubClassOf(ObjectOneOf(ex:i) ex:C)
+
+= other: none
+Class: inverse (ex:p) some ex:A
+    SubClassOf: ex:C
+- SubClassOf(ObjectSomeValuesFrom(ObjectInverseOf(ex:p) ex:A) ex:C)
+
+= other: none
+Class: (inverse ex:p some ex:A) and ex:B
+    SubClassOf: ex:C
+- SubClassOf(ObjectIntersectionOf(ObjectSomeValuesFrom(ObjectInverseOf(ex:p) ex:A) ex:B) ex:C)
+
+# A first operand that starts with a bracket and another one, and the other order.
+
+= written: none
+Class: ((ex:d some xsd:integer) or ex:A) and ex:B
+    SubClassOf: ex:C
+- SubClassOf(ObjectIntersectionOf(ObjectUnionOf(DataSomeValuesFrom(ex:d xsd:integer) ex:A) ex:B) ex:C)
+
+= written: 4.5.29, 5.5.1
+Class: ex:B and ((ex:d some xsd:integer) or ex:A)
+    SubClassOf: ex:C
+- SubClassOf(ObjectIntersectionOf(ex:B ObjectUnionOf(DataSomeValuesFrom(ex:d xsd:integer) ex:A)) ex:C)
+
+= written: none
+Class: ({ex:i} or ex:A) and ex:B
+    SubClassOf: ex:C
+- SubClassOf(ObjectIntersectionOf(ObjectUnionOf(ObjectOneOf(ex:i) ex:A) ex:B) ex:C)
+
+= written: 4.5.29, 5.5.1
+Class: (ex:A or {ex:i}) and ex:B
+    SubClassOf: ex:C
+- SubClassOf(ObjectIntersectionOf(ObjectUnionOf(ex:A ObjectOneOf(ex:i)) ex:B) ex:C)
+
+= written: none
+Class: (inverse ex:p some ex:A or ex:A) and ex:B
+    SubClassOf: ex:C
+- SubClassOf(ObjectIntersectionOf(ObjectUnionOf(ObjectSomeValuesFrom(ObjectInverseOf(ex:p) ex:A) ex:A) ex:B) ex:C)
+
+# Two class expressions have a form in the W3C grammar.
+
+= written: 4.5.29, 5.1.20, 5.5.1
+EquivalentClasses: ex:p some ex:A, ex:A and ex:B
+- EquivalentClasses(ObjectSomeValuesFrom(ex:p ex:A) ObjectIntersectionOf(ex:A ex:B))
+
+= written: 4.5.29, 5.1.20, 5.5.1
+DisjointClasses: ex:p some ex:A, ex:C
+- DisjointClasses(ObjectSomeValuesFrom(ex:p ex:A) ex:C)
+
+# Annotations before a name.
+
+= written: 4.5.29, 5.5.1
+Class: Annotations: rdfs:comment "new" ex:New
+- Declaration(Annotation(rdfs:comment "new") Class(ex:New))
+
+= written: 4.5.29, 5.5.1
+Datatype: Annotations: rdfs:comment "new" ex:New
+- Declaration(Annotation(rdfs:comment "new") Datatype(ex:New))
+
+= written: 4.5.29, 5.5.1
+ObjectProperty: Annotations: rdfs:comment "new" ex:New
+- Declaration(Annotation(rdfs:comment "new") ObjectProperty(ex:New))
+
+= written: 4.5.29, 5.5.1
+DataProperty: Annotations: rdfs:comment "new" ex:New
+- Declaration(Annotation(rdfs:comment "new") DataProperty(ex:New))
+
+= written: 4.5.29, 5.5.1
+AnnotationProperty: Annotations: rdfs:comment "new" ex:New
+- Declaration(Annotation(rdfs:comment "new") AnnotationProperty(ex:New))
+
+= written: 4.5.29, 5.5.1
+Individual: Annotations: rdfs:comment "new" ex:New
+- Declaration(Annotation(rdfs:comment "new") NamedIndividual(ex:New))
+
+= written: 4.5.29, 5.5.1
+Class: Annotations: rdfs:comment "new", ex:n "x" ex:New
+- Declaration(Annotation(rdfs:comment "new") Annotation(ex:n "x") Class(ex:New))
+
+= written: 4.5.29, 5.5.1
+Class: Annotations: Annotations: ex:n "x" rdfs:comment "new" ex:New
+- Declaration(Annotation(Annotation(ex:n "x") rdfs:comment "new") Class(ex:New))
+
+= written: 4.5.29, 5.5.1
+Class: Annotations: rdfs:seeAlso <http://example.org/z> ex:New
+- Declaration(Annotation(rdfs:seeAlso <http://example.org/z>) Class(ex:New))
+
+= written: 4.5.29, 5.5.1
+Class: Annotations: ex:n 5 ex:New
+- Declaration(Annotation(ex:n "5"^^xsd:integer) Class(ex:New))
+
+= written: 4.5.29, 5.5.1
+Class: Annotations: ex:n 5.5 ex:New
+- Declaration(Annotation(ex:n "5.5"^^xsd:decimal) Class(ex:New))
+
+= written: 4.5.29, 5.5.1
+Class: Annotations: ex:n 5.5f ex:New
+- Declaration(Annotation(ex:n "5.5"^^xsd:float) Class(ex:New))
+
+= written: 4.5.29, 5.5.1
+Class: Annotations: ex:n true ex:New
+- Declaration(Annotation(ex:n "true"^^xsd:boolean) Class(ex:New))
+
+= written: 4.5.29, 5.5.1
+Class: Annotations: rdfs:comment "new" ex:New
+    Annotations: rdfs:label "l"@en
+    SubClassOf: ex:A
+- Declaration(Annotation(rdfs:comment "new") Class(ex:New)) AnnotationAssertion(rdfs:label ex:New "l"@en) SubClassOf(ex:New ex:A)
+
+# The same with a language, or a datatype behind quotes.
+
+= written: none
+Class: Annotations: rdfs:comment "new"@en ex:New
+- Declaration(Annotation(rdfs:comment "new"@en) Class(ex:New))
+
+= written: none
+Class: Annotations: rdfs:comment "new", ex:n "x"@en ex:New
+- Declaration(Annotation(rdfs:comment "new") Annotation(ex:n "x"@en) Class(ex:New))
+
+= written: none
+Class: Annotations: Annotations: ex:n "x"@en rdfs:comment "new" ex:New
+- Declaration(Annotation(Annotation(ex:n "x"@en) rdfs:comment "new") Class(ex:New))
+
+= written: none
+Class: Annotations: ex:n "05"^^xsd:integer ex:New
+- Declaration(Annotation(ex:n "05"^^xsd:integer) Class(ex:New))
+
+= written: none
+Class: Annotations: ex:n "1"^^xsd:boolean ex:New
+- Declaration(Annotation(ex:n "1"^^xsd:boolean) Class(ex:New))
+
+= other: none
+Class: Annotations: ex:n "true"^^xsd:boolean ex:New
+- Declaration(Annotation(ex:n "true"^^xsd:boolean) Class(ex:New))
+
+# A second frame, without annotations, helps.
+
+= declared: 4.5.29, 5.5.1
+Class: Annotations: rdfs:comment "new"@en ex:New
+
+Class: ex:New
+- Declaration(Annotation(rdfs:comment "new"@en) Class(ex:New)) Declaration(Class(ex:New))
+
+# Keys.
+
+= written: 4.5.29, 5.1.20, 5.5.1
+Class: ex:A
+    HasKey: ex:p
+- HasKey(ex:A (ex:p) ())
+
+= written: 4.5.29, 5.1.20, 5.5.1
+Class: ex:A
+    HasKey: ex:p, ex:q
+- HasKey(ex:A (ex:p ex:q) ())
+
+= written: 4.5.29, 5.1.20, 5.5.1
+Class: ex:A
+    HasKey: ex:p, ex:d
+- HasKey(ex:A (ex:p) (ex:d))
+
+= written: 4.5.29, 5.1.20, 5.5.1
+Class: ex:A
+    HasKey: inverse ex:p, ex:q
+- HasKey(ex:A (ObjectInverseOf(ex:p) ex:q) ())
+
+= written: 4.5.29, 5.1.20, 5.5.1
+Class: ex:A
+    HasKey: Annotations: rdfs:comment "why" ex:p, ex:d
+- HasKey(Annotation(rdfs:comment "why") ex:A (ex:p) (ex:d))
+
+= spaces: none
+Class: ex:A
+    HasKey: ex:p ex:q
+- HasKey(ex:A (ex:p ex:q) ())
+
+= spaces: none
+Class: ex:A
+    HasKey: ex:p ex:d
+- HasKey(ex:A (ex:p) (ex:d))
+
+# Headers over several lines.
+
+= lines: 4.5.29, 5.5.1
+Class:
+        ex:p some ex:A
+        and ex:q some ex:B
+        and ex:C
+    SubClassOf: ex:C
+- SubClassOf(ObjectIntersectionOf(ObjectSomeValuesFrom(ex:p ex:A) ObjectSomeValuesFrom(ex:q ex:B) ex:C) ex:C)
+
+= lines: 4.5.29, 5.5.1
+Class:
+        Annotations:
+            rdfs:comment "a new thing",
+            ex:n "another note"
+        ex:New
+    SubClassOf: ex:A
+- Declaration(Annotation(rdfs:comment "a new thing") Annotation(ex:n "another note") Class(ex:New)) SubClassOf(ex:New ex:A)
