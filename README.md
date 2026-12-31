@@ -261,7 +261,8 @@ A frame about an expression or an inverse property declares nothing. The
 expression can have `SubClassOf:`, `EquivalentTo:`, `DisjointWith:` and `HasKey:`,
 and needs the property roles as other expressions do. Set the forms for the first
 pass too. A key has commas between all its properties or none. The writer writes
-only what is in the grammar.
+only what is in the grammar, unless it is [asked for these
+forms](#writing-the-forms-of-the-owl-api).
 
 `Rule:`, `ValuePartition:`, `SuperClassOf:`, `SuperPropertyOf:` and `Individuals:`
 are keywords of the OWL API that this crate does not read. They are errors that
@@ -600,7 +601,9 @@ gains that declaration. Typed errors report forms that Manchester syntax
 cannot express: general class axioms, keys on class expressions,
 characteristics, domains and ranges of inverse properties, facts with
 inverse properties, annotated declarations, and an annotation assertion
-about an IRI without an open frame for it. Manchester syntax also has no
+about an IRI without an open frame for it. The first two and annotated
+declarations have a form of [the OWL API](#writing-the-forms-of-the-owl-api) that
+the writer can use. Manchester syntax also has no
 base direction, so RDF 1.2 directional literals return
 `RenderError::Unsupported`. A failed render writes nothing, and the writer
 can continue. A failed sink write stops it. Prefixes, the ontology header,
@@ -611,6 +614,51 @@ Round-trip tests read the pinned W3C Primer and Manchester quick reference
 examples, write them and read them back to the same axiom multiset. A
 coverage document does the same for all 37 OWL 2 axiom kinds. See
 [`tests/w3c/SOURCE.md`](tests/w3c/SOURCE.md).
+
+## Writing the forms of the OWL API
+
+The W3C grammar has no place for an axiom such as "everything with a lid is a
+pot", nor for an annotation of a declaration. With `with_owl_api_forms` the
+writer uses the form that the OWL API has for them:
+
+```text
+Class: ex:hasPart some ex:Lid
+    SubClassOf: ex:Pot
+    HasKey: ex:maker
+
+Class: Annotations: rdfs:comment "new" ex:Pot
+```
+
+`with_commas_in_keys` is an option of its own: `HasKey: ex:maker, ex:number`. The
+grammar has spaces there, but none of the three versions below reads a key with
+more than one property then.
+
+| Form | OWL API 4.5.29 | 5.1.20 | 5.5.1 |
+| --- | --- | --- | --- |
+| A class expression after `Class:` | opens | does not | opens |
+| Annotations before a name | opens | does not | opens |
+| `HasKey: p, q` | opens | opens | opens |
+| `HasKey: p q` | does not | does not | does not |
+
+Whether a program such as Protégé or ROBOT opens a file depends on the version of
+the OWL API that it uses. There are two exceptions, which 4.5.29 and 5.5.1 do not
+open either:
+
+- `Class: Annotations: rdfs:label "Pot"@en ex:Pot`: a value with a language, or
+  with a datatype behind quotes. `true` and `false` are written without quotes
+  here, so they are no problem.
+- `Class: ({ex:Lid} or ex:Pot) and ex:Red`: an expression that starts with `((`,
+  `({` or `(inverse`. Another order of the operands can help.
+
+They are written all the same. `opens_in_owl_api` tells for one axiom whether it
+is such a case, so that a program can warn.
+[`tests/owl_api/opens.txt`](tests/owl_api/opens.txt)
+has 57 texts with the versions that open them.
+
+An expression frame declares nothing, and the next axiom about the same expression
+continues it. Everything that has a form in the grammar keeps that form. Axioms
+about an inverse property stay an error. Read such a document with
+`ManchesterReader::with_owl_api_forms`.
 
 ## Short numbers
 

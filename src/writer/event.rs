@@ -2,7 +2,7 @@ use iri_rfc3987::Iri;
 use owl_structural_model::{Axiom, Comment, EventComments, OntologyId};
 
 use super::{
-    WriteError,
+    WriteError, WriterForms,
     comments::{Lines, Space},
     placement::Placement,
     prefixes::WriterPrefixes,
@@ -60,6 +60,7 @@ pub(super) struct EventWriter {
     layout: Option<Layout>,
     /// Whether numbers go without quotes where that is safe.
     short_numbers: bool,
+    forms: WriterForms,
 }
 
 impl EventWriter {
@@ -75,6 +76,7 @@ impl EventWriter {
             space: Space::Empty,
             layout: None,
             short_numbers: false,
+            forms: WriterForms::default(),
         })
     }
 
@@ -92,6 +94,17 @@ impl EventWriter {
 
     pub(super) const fn set_short_numbers(&mut self) {
         self.short_numbers = true;
+    }
+
+    pub(super) const fn forms(&mut self) -> &mut WriterForms {
+        &mut self.forms
+    }
+
+    /// Whether the OWL API opens what is written for `axiom`.
+    pub(super) fn opens_in_owl_api(&self, axiom: &Axiom) -> bool {
+        self.forms.open_in_owl_api(axiom, self.short_numbers, || {
+            Renderer::new(self.limits, self.blank_scope.as_ref())
+        })
     }
 
     pub(super) fn is_done(&self) -> bool {
@@ -162,10 +175,10 @@ impl EventWriter {
                 Stage::Imports | Stage::OntologyAnnotations | Stage::Body,
             ) => {
                 let open = self.open.as_ref();
-                let placement =
-                    Placement::of(axiom, open.map(|frame| &frame.subject)).map_err(|refusal| {
-                        refusal.into_error(axiom, self.limits, self.blank_scope.as_ref())
-                    })?;
+                let subject = open.map(|frame| &frame.subject);
+                let placement = Placement::of(axiom, subject, self.forms).map_err(|refusal| {
+                    refusal.into_error(axiom, self.limits, self.blank_scope.as_ref())
+                })?;
                 let open = Self::axiom(open, &mut renderer, axiom, placement)?;
                 (Stage::Body, open)
             }
@@ -238,43 +251,51 @@ impl EventWriter {
         axiom: &Axiom,
         placement: Placement<'_>,
     ) -> Result<Option<OpenFrame>, WriteError> {
-        match placement {
-            Placement::Declaration(entity) => {
+        let (subject, clause) = match placement {
+            Placement::Declaration {
+                entity,
+                annotations,
+            } => {
                 let subject = FrameSubject::Named(entity.clone());
-                subject.render_header(renderer)?;
-                Ok(Some(OpenFrame {
+                if annotations.is_empty() {
+                    subject.render_header(renderer)?;
+                } else {
+                    FrameSubject::render_declaration(entity, annotations, renderer)?;
+                }
+                return Ok(Some(OpenFrame {
                     subject,
                     datatype_defined: false,
                     is_past_annotations: false,
-                }))
-            }
-            Placement::Clause { subject, clause } => {
-                let definition = clause.is_datatype_definition();
-                // Continue the open frame unless a datatype already has its
-                // single definition there, or an annotation comes too late for
-                // the OWL API. A new header implies a declaration.
-                let continued = open.filter(|frame| {
-                    frame.subject == subject
-                        && !(definition && frame.datatype_defined)
-                        && !(clause.is_annotation() && frame.is_past_annotations)
-                });
-                if continued.is_none() {
-                    subject.render_header(renderer)?;
-                }
-                clause.render(renderer, axiom.annotations())?;
-                Ok(Some(OpenFrame {
-                    subject,
-                    datatype_defined: definition
-                        || continued.is_some_and(|frame| frame.datatype_defined),
-                    is_past_annotations: clause.ends_annotations()
-                        || continued.is_some_and(|frame| frame.is_past_annotations),
-                }))
+                }));
             }
             Placement::Miscellaneous(miscellaneous) => {
                 miscellaneous.render(renderer, axiom.annotations())?;
-                Ok(None)
+                return Ok(None);
             }
+            Placement::Clause { subject, clause } => (subject, clause),
+            Placement::ExpressionClause { class, clause } => {
+                (FrameSubject::expression(class, renderer)?, clause)
+            }
+        };
+        let definition = clause.is_datatype_definition();
+        // Continue the open frame unless a datatype already has its
+        // single definition there, or an annotation comes too late for
+        // the OWL API. A new header implies a declaration.
+        let continued = open.filter(|frame| {
+            frame.subject == subject
+                && !(definition && frame.datatype_defined)
+                && !(clause.is_annotation() && frame.is_past_annotations)
+        });
+        if continued.is_none() {
+            subject.render_header(renderer)?;
         }
+        clause.render(renderer, axiom.annotations())?;
+        Ok(Some(OpenFrame {
+            subject,
+            datatype_defined: definition || continued.is_some_and(|frame| frame.datatype_defined),
+            is_past_annotations: clause.ends_annotations()
+                || continued.is_some_and(|frame| frame.is_past_annotations),
+        }))
     }
 }
 

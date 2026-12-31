@@ -34,6 +34,8 @@ pub(crate) struct Renderer<'a> {
     layout: Option<&'a mut Layout>,
     /// Whether numbers go without quotes where that is safe.
     short_numbers: bool,
+    /// Whether `true` and `false` go without quotes.
+    bare_booleans: bool,
 }
 
 impl<'a> Renderer<'a> {
@@ -52,6 +54,7 @@ impl<'a> Renderer<'a> {
             annotation_depth: Limits::ANNOTATION_DEPTH,
             layout: None,
             short_numbers: false,
+            bare_booleans: false,
         })
     }
 
@@ -97,6 +100,28 @@ impl<'a> Renderer<'a> {
         }
     }
 
+    /// Take the text so far, with its lines laid out. What follows starts anew.
+    pub(crate) fn take(&mut self) -> Result<String, RenderError> {
+        let text = std::mem::take(&mut self.output);
+        let Some(layout) = &mut self.layout else {
+            return Ok(text);
+        };
+        let text = layout.apply(text, self.limits.output_bytes.get())?;
+        layout.clear();
+        Ok(text)
+    }
+
+    /// Write what `write` writes, with `true` and `false` without quotes.
+    pub(crate) fn with_bare_booleans(
+        &mut self,
+        write: impl FnOnce(&mut Self) -> Result<(), RenderError>,
+    ) -> Result<(), RenderError> {
+        self.bare_booleans = true;
+        let result = write(self);
+        self.bare_booleans = false;
+        result
+    }
+
     /// Parts follow that get lines of their own if they do not fit on one.
     pub(crate) fn start(&mut self, group: Group) {
         if let Some(layout) = &mut self.layout {
@@ -119,6 +144,10 @@ impl<'a> Renderer<'a> {
     }
 
     pub(crate) fn literal(&mut self, value: &OwlLiteral) -> Result<(), RenderError> {
+        if self.bare_booleans && is_bare_boolean(value) {
+            self.check_iri(value.metadata().datatype())?;
+            return self.push(value.lexical());
+        }
         if self.short_numbers
             && let Some(number) = ShortNumber::of(value)
         {
@@ -277,4 +306,13 @@ impl<'a> Renderer<'a> {
         }
         Ok(())
     }
+}
+
+/// Whether `value` can be the word `true` or `false`, which the OWL API and the
+/// reader of this crate take for a boolean.
+pub(crate) fn is_bare_boolean(value: &OwlLiteral) -> bool {
+    let metadata = value.metadata();
+    metadata.datatype().as_str() == OwlDatatype::Boolean.as_str()
+        && matches!(metadata.facets(), LiteralFacets::None)
+        && matches!(value.lexical(), "true" | "false")
 }

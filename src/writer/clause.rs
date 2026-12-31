@@ -18,7 +18,11 @@ pub(super) enum Clause<'a> {
     EquivalentClass(&'a ClassExpression),
     DisjointClass(&'a ClassExpression),
     DisjointUnionOf(&'a [ClassExpression]),
-    HasKey(&'a KeyProperties),
+    HasKey {
+        properties: &'a KeyProperties,
+        /// What stands between two of them.
+        separator: &'static str,
+    },
     ClassDomain(&'a ClassExpression),
     ClassRange(&'a ClassExpression),
     DataRange(&'a DataRange),
@@ -72,7 +76,7 @@ impl Clause<'_> {
             Self::SubClassOf(_)
                 | Self::EquivalentClass(_)
                 | Self::DisjointClass(_)
-                | Self::HasKey(_)
+                | Self::HasKey { .. }
         )
     }
 
@@ -87,7 +91,7 @@ impl Clause<'_> {
             | Self::DisjointObjectProperty(_)
             | Self::DisjointDataProperty(_) => "DisjointWith:",
             Self::DisjointUnionOf(_) => "DisjointUnionOf:",
-            Self::HasKey(_) => "HasKey:",
+            Self::HasKey { .. } => "HasKey:",
             Self::ClassDomain(_) | Self::AnnotationPropertyDomain(_) => "Domain:",
             Self::ClassRange(_) | Self::DataRange(_) | Self::AnnotationPropertyRange(_) => "Range:",
             Self::SubObjectProperty(_)
@@ -132,7 +136,10 @@ impl Clause<'_> {
                 renderer.range(range, Context::Description, 0)
             }
             Self::DisjointUnionOf(classes) => renderer.class_list(classes),
-            Self::HasKey(properties) => renderer.key(properties),
+            Self::HasKey {
+                properties,
+                separator,
+            } => renderer.key(properties, separator),
             Self::SubObjectProperty(property)
             | Self::EquivalentObjectProperty(property)
             | Self::DisjointObjectProperty(property)
@@ -206,13 +213,18 @@ impl Renderer<'_> {
         Ok(())
     }
 
-    /// Keys list object properties, then data properties, without commas.
-    fn key(&mut self, properties: &KeyProperties) -> Result<(), RenderError> {
-        self.separated(properties.object_properties(), " ", "", Renderer::property)?;
+    /// Keys list object properties, then data properties.
+    fn key(&mut self, properties: &KeyProperties, separator: &str) -> Result<(), RenderError> {
+        self.separated(
+            properties.object_properties(),
+            separator,
+            "",
+            Renderer::property,
+        )?;
         if !properties.object_properties().is_empty() && !properties.data_properties().is_empty() {
-            self.push(" ")?;
+            self.push(separator)?;
             self.part();
         }
-        self.separated(properties.data_properties(), " ", "", Renderer::iri)
+        self.separated(properties.data_properties(), separator, "", Renderer::iri)
     }
 }
